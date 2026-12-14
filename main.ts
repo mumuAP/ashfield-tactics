@@ -4,9 +4,9 @@
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
 import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve, relative, sep, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTES, INDEX_HTML_MAX_BYTES, type DossierCaps } from './vendor/makefun-game.ts';
@@ -14,17 +14,72 @@ import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTE
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-function checkCampaignInputs(): void {
-  if (!existsSync(join(here, 'game', 'index.html'))) throw new Error('Missing Ashfield page');
-  const shots = readdirSync(join(here, 'screenshots')).filter(name => /\.(jpg|jpeg|png)$/i.test(name));
-  if (shots.length < 3 || shots.length > 4) throw new Error('Expected three or four battle captures');
+function isWithin(parent: string, candidate: string): boolean {
+  const path = relative(parent, candidate);
+  return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep);
 }
-checkCampaignInputs();
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+// Rebuilding in place is safe only when the previous output has no obsolete files.
+function checkDestination(): void {
+  const target = resolve(out);
+  const project = realpathSync(here);
+  const reject = (item: string): never => {
+    throw new Error('Unsafe or stale output (' + item + '). Set MAKEFUN_OUTPUT_DIR to a fresh directory.');
+  };
+  const guard = (path: string) => {
+    if (isWithin(path, project)) reject('project overlap');
+    for (const tree of ['game', 'screenshots', 'vendor', 'tools', '.git']) {
+      if (isWithin(join(project, tree), path)) reject('inside ' + tree);
+    }
+  };
+  guard(target);
+  mkdirSync(target, { recursive: true });
+  guard(realpathSync(target));
+  for (const name of readdirSync(target)) {
+    if (!['game', 'screenshots', 'dossier.json'].includes(name)) reject(name);
+  }
+  for (const name of readdirSync(target, { recursive: true })) {
+    const existing = lstatSync(join(target, name));
+    if (existing.isSymbolicLink() || (existing.isFile() && existing.nlink > 1)) reject(name);
+    if (name === 'dossier.json' && existing.isFile()) continue;
+    const input = lstatSync(join(here, name), { throwIfNoEntry: false });
+    if (!input || input.isFile() !== existing.isFile() || input.isDirectory() !== existing.isDirectory()) {
+      reject(name);
+    }
+  }
+}
+
+function validateCampaign(): void {
+  const issues = dossierRefusals(here, 'game', caps);
+  // Never follow a link while inspecting an invalid input tree.
+  if (!issues.length) {
+    for (const file of ['index.html', 'src/main.js']) {
+      const stats = lstatSync(join(here, 'game', file), { throwIfNoEntry: false });
+      if (!stats?.isFile() || stats.size === 0) {
+        issues.push('Restore the missing or empty campaign file game/' + file);
+      }
+    }
+    const folder = join(here, 'screenshots');
+    const captures = readdirSync(folder, { withFileTypes: true });
+    if (captures.length < 3) {
+      issues.push('Found ' + captures.length + ' captures. Use tools/capture.mjs to record at least three.');
+    }
+    for (const entry of captures) {
+      const name = entry.name;
+      if (!entry.isFile() || !/^[a-z0-9_][a-z0-9_.-]*\.(png|jpe?g)$/i.test(name)) {
+        issues.push('screenshots/ must contain only regular JPEG or PNG images. Check ' + name);
+        continue;
+      }
+      const data = readFileSync(join(folder, name));
+      const png = name.toLowerCase().endsWith('.png');
+      const complete = png
+        ? data[0] === 137 && data.subarray(-8, -4).toString() === 'IEND'
+        : data[0] === 255 && data.at(-2) === 255 && data.at(-1) === 217;
+      if (!complete) issues.push('Recapture ' + name + '. Its format or end marker is incorrect.');
+    }
+  }
+  if (issues.length) throw new Error('Check the source files before building:\n  ' + issues.join('\n  '));
+}
 
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
 // scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
@@ -38,15 +93,25 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 try {
-  writeFileSync(
-    join(out, 'dossier.json'),
-    buildDossier(out, caps),
-  );
+  validateCampaign();
+  checkDestination();
+  for (const directory of ['game', 'screenshots']) {
+    cpSync(join(here, directory), join(out, directory), { recursive: true });
+  }
+  const dossier = buildDossier(out, caps);
+  const bytes = Buffer.byteLength(dossier);
+  // This competition has a tighter limit than the generic library.
+  const contestLimit = Math.min(DOSSIER_MAX_BYTES, 1536 * 1024);
+  if (bytes > contestLimit) {
+    throw new Error('Dossier exceeds the competition limit by ' + (bytes - contestLimit)
+      + ' bytes. Reduce capture quality and rebuild.');
+  }
+  writeFileSync(join(out, 'dossier.json'), dossier);
 } catch (err) {
-  if (!(err instanceof DossierError)) throw err;
-  // buildDossier stops at its first refusal; print every one, each path with the cap it is over, and exit 1. The
-  // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
-  console.error(refusalReport(out, 'game', caps, err));
+  if (err instanceof DossierError) console.error(refusalReport(out, 'game', caps, err));
+  else if (err instanceof Error && 'code' in err) {
+    console.error('Ashfield build failed (' + err.code + '). Check input access and the output directory.');
+  } else console.error('Ashfield build failed. ' + (err instanceof Error ? err.message : 'Unexpected error.'));
   process.exitCode = 1;
 }
 
