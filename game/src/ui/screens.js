@@ -1,6 +1,7 @@
 import {navy,ink,ivory,pale,aqua,red,gold,box,label,line,banner,poly,oval} from "./ink.js"
 import {drawChampion} from "./unitSprites.js"
 import {chapters,results} from "../rules/campaign.js"
+import {roster} from "../rules/unitClasses.js"
 
 function giltFrame(c,x,y,w,h) {
   const bg=c.createLinearGradient(0,y,0,y+h)
@@ -17,54 +18,75 @@ function giltFrame(c,x,y,w,h) {
   }
 }
 
-function showFieldManual(c,page) {
-  giltFrame(c,124,66,1032,668)
-  const title=["Field Manual","Squad Tactics","The Red Host"][page]
-  banner(c,title,640,127,46,gold,"center")
-  if(page===0) showControls(c)
-  else showRoster(c,page===2)
-  box(c,169,639,184,53,ink,"#7e8e91",6)
-  box(c,927,639,184,53,ink,"#7e8e91",6)
-  label(c,"‹   Previous",261,664,20,pale,"center")
-  label(c,"Next   ›",1019,664,20,pale,"center")
-  label(c,"Return to battle    [H]",640,655,21,gold,"center")
-  label(c,"←   Page "+(page+1)+" of 3   →",640,687,16,pale,"center")
+function pageBar(c, page, count, key) {
+  if (count > 1) {
+    for (const [x,caption] of [[169,"‹   Previous"],[927,"Next   ›"]]) {
+      box(c,x,639,184,53,ink,"#7e8e91",6)
+      label(c,caption,x+92,665,20,pale,"center")
+    }
+    label(c,"←   Page "+(page+1)+" of "+count+"   →",640,688,16,pale,"center")
+  }
+  label(c,"Back to battle   ["+key+"]",640,657,21,gold,"center")
 }
 
-function showControls(c) {
-  const controls=[
-    ["Click / F","Move or use a selected skill"],
-    ["Arrows","Move the cursor"],
-    ["Tab / portrait","Inspect a unit and its reach"],
-    ["1 / 2 / 3","Attack or choose a skill"],
-    ["4 / Space / Enter","Wait and finish this turn"],
-    ["Z / right click","Undo movement before acting"],
-    ["Esc","Cancel skill or close panel"],
-    ["M / L / H","Sound, log, help"],
-  ]
-  const tactics=[
-    "Move once, then act in speed order. Win in 24 turns.",
-    "Check enemy plans after moving. Red dashes show",
-    "their route. The solid arrow points at their target.",
-    "White tips mark facing. Strike from the side for",
-    "+2 damage, or from behind for +3. Both add 5% hit.",
-    "Forest gives cover (−20%). Heights add 10% hit",
-    "and +1 to ranged skills. Walls block sight.",
-    "Mud costs 2. Push foes into water for 6 damage.",
-    "Fire spreads on grass and fades after three turns.",
-    "Entry and end-of-round fire each cost 3 HP.",
-    "Use Clear Sky to lift a pin and put out a tile.",
-  ]
-  label(c,"CONTROLS",171,193,18,aqua)
-  label(c,"FIELDCRAFT",642,193,18,aqua)
-  line(c,"#50606a",1,613,183,613,588)
-  controls.forEach(([key,tip],i)=>{
-    const y=241+44*i
-    box(c,168,y-17,148,34,ink,"#47565e",4)
-    label(c,key,242,y,17,gold,"center",600,140)
-    label(c,tip,330,y,18,ivory,"left",500,266)
-  })
-  tactics.forEach((text,i)=>label(c,text,642,236+i*32,18,ivory,"left",500,469))
+const controls = [
+  ["Click / F","Walk or confirm the order"],
+  ["Arrows / N","Explore / cycle targets"],
+  ["1 – 3","Pick an attack or skill"],
+  ["Space / 4 / Enter","Wait, keeping your facing"],
+  ["R","Rotate before waiting"],
+  ["Z / right click","Undo walk and rotation"],
+  ["Tab / portrait","Inspect stats and reach"],
+  ["T","Map enemy reach after moving"],
+  ["M / L / H","Sound / log / manual"],
+  ["Esc","Cancel aim or close a panel"]
+]
+
+const lessons = [
+  ["Read the initiative strip",
+    "Move once, then act. Gold dividers start a new round.",
+    "Win within 24 rounds. Each chapter restores the squad."],
+  ["Watch the exposed flank",
+    "Triangles show facing. Side hits add 2 damage, rear hits 3.",
+    "Both add 5% hit. Attacks turn you toward the target."],
+  ["Check the red route",
+    "Dashes predict a move. An arrow predicts the attack.",
+    "T counts possible attackers, including other enemies."],
+  ["Use the ground",
+    "Forest cuts hit by 20%. Heights add 10% and 1 ranged tile.",
+    "Mud costs 2. Walls stop shots. Push into water for 6."],
+  ["Keep clear of the flames",
+    "Fire spreads for up to 3 rounds. Entry and round end cost 3.",
+    "Ember pits cost 3 on entry. Confirm an allied blast twice."]
+]
+
+const headings = ["Field Manual","Squad Tactics","The Red Host"]
+
+export function spokenManual(page) {
+  const rows = page === 0 ? [...controls,...lessons] : page === 1 ? squadNotes : hostileNotes
+  return [headings[page],"Left and right change pages. H closes.",...rows.flat()].join(". ")
+}
+
+function showFieldManual(c,page) {
+  giltFrame(c,124,66,1032,668)
+  banner(c,headings[page],640,125,44,gold,"center")
+  if (page > 0) showRoster(c,page === 2)
+  else {
+    controls.forEach(([key,tip],index) => {
+      const y = 198 + 43*index
+      box(c,164,y-16,144,33,ink,"#485d68",5)
+      label(c,key,236,y,17,gold,"center",600,135)
+      label(c,tip,321,y,17,ivory,"left",500,261)
+    })
+    line(c,"#577181",1,596,170,596,612)
+    lessons.forEach(([heading,first,second],index) => {
+      const y = 187 + 90*index
+      label(c,heading,619,y,19,aqua)
+      label(c,first,619,y+26,17,ivory,"left",500,496)
+      label(c,second,619,y+49,17,pale,"left",500,496)
+    })
+  }
+  pageBar(c,page,headings.length,"H")
 }
 
 const squadNotes=[
@@ -102,30 +124,41 @@ const hostileNotes=[
     "Full victory only requires the Regent to fall. Save your strongest attacks for phase II."]
 ]
 
-function showRoster(c,hostile) {
-  const rows=hostile?hostileNotes:squadNotes
-  for(const [i,[type,caption,line1,line2]] of rows.entries()) {
-    const y=212+i*91
-    box(c,162,y-42,956,85,i%2?"#15313d":"#122431",null,5)
-    oval(c,213,y,36,36,ink,hostile?red:aqua)
-    drawChampion(c,{type,side:Number(hostile)},213,y+3,1.02)
-    label(c,type,270,y-23,21,hostile?red:aqua)
-    label(c,caption,406,y-23,18,gold)
-    label(c,line1,270,y+4,18,ivory,"left",500,828)
-    label(c,line2,270,y+27,18,pale,"left",500,828)
-  }
+function showRoster(c, hostile) {
+  const tint = hostile ? red : aqua
+  const rows = hostile ? hostileNotes : squadNotes
+  rows.forEach(([type, title, tactic, combo],i) => {
+    const y = 212 + i*91
+    const [hp,speed,move,basic] = roster[type]
+    const stats = [hp+" HP","SPD "+speed,"MOV "+move,"RNG "+basic.min+"–"+basic.max]
+    box(c,162,y-42,956,85,i%2 ? "#15313d" : "#122431",null,5)
+    oval(c,213,y,36,36,ink,tint)
+    drawChampion(c,{type,side:hostile},213,y+3,1.02)
+    label(c,type,270,y-23,21,tint)
+    label(c,title,406,y-23,18,gold)
+    label(c,stats.join("    "),1092,y-23,16,pale,"right")
+    label(c,tactic,270,y+4,18,ivory,"left",500,824)
+    label(c,combo,270,y+27,18,pale,"left",500,824)
+  })
 }
 
-function showLog(c,s) {
-  giltFrame(c,285,69,710,662)
-  banner(c,"Battle Log",640,130,42,gold,"center")
-  label(c,chapters[s.level].title+"   •   Turn "+s.round+"   •   Newest first",640,182,19,pale,"center")
-  for(const [i,v] of s.log.slice(0,12).entries()) {
-    const y=227+35*i
-    if(i%2===0) box(c,338,y-17,604,34,"#10202e")
-    label(c,v,361,y,19,v.includes("Miss")?red:v.includes("KO")?gold:ivory)
-  }
-  label(c,"Return    [L]",640,678,20,aqua,"center")
+function showLog(c,state,page) {
+  giltFrame(c,124,66,1032,668)
+  banner(c,"Battle Log",640,126,43,gold,"center")
+  const start = page * 10
+  const chapter = chapters[state.level].title
+  label(c,chapter+"   /   Turn "+state.round+"   /   Newest first",640,175,18,pale,"center")
+  state.log.slice(start,start+10).forEach((event,i) => {
+    const y = 225 + i*41
+    const knockout = event.includes("KO")
+    const miss = event.startsWith("Miss")
+    const color = knockout ? gold : miss ? red : ivory
+    box(c,182,y-18,914,37,i%2 ? "#17303d" : ink,null,4)
+    label(c,String(start+i+1).padStart(2,"0"),210,y,16,pale)
+    label(c,event,264,y,19,color,"left",600,660)
+    if (knockout || miss) label(c,knockout ? "FALLEN" : "MISS",1067,y,16,color,"right")
+  })
+  pageBar(c,page,Math.ceil(state.log.length/10),"L")
 }
 
 function laurel(c,x,y,sign) {
@@ -143,49 +176,68 @@ function laurel(c,x,y,sign) {
   c.restore()
 }
 
-function drawResults(c,s) {
-  const r=results(s)
-  const won=s.result==="win",final=won && s.level===chapters.length-1
-  const record=final?[...s.record,r]:[r]
-  const sum=key=>record.reduce((n,v)=>n+v[key],0)
-  const color=won?gold:red
-  giltFrame(c,219,100,842,585)
-  for(const sign of [-1,1]) laurel(c,640+sign*365,207,sign)
-  banner(c,final?"CAMPAIGN COMPLETE":won?"VICTORY":"DEFEAT",640,182,final?43:56,color,"center")
-  const message=final?"The Regent has fallen. The ford is free.":
-    won?"The road to "+chapters[s.level+1].title+" lies open.":
-    r.alive?"Night fell before the objective was secured.":"The patrol was lost. Try guarding a nearby ally."
-  label(c,message,640,236,21,ivory,"center")
-  const cast=s.units.filter(u=>!u.side)
-  cast.forEach((u,i)=>{
-    const x=640+(i-(cast.length-1)/2)*103
-    oval(c,x,301,40,40,ink,final || u.hp?gold:"#51616c",2)
+export function battleSummary(state) {
+  const win = state.result === "win"
+  const finale = win && state.level === chapters.length-1
+  const current = results(state)
+  const rows = finale ? state.record.concat(current) : [current]
+  const counts = {}
+  for (const key of Object.keys(state.totals)) {
+    counts[key] = rows.reduce((total,row) => total + row.totals[key],0)
+  }
+  const kills = rows.reduce((total,row) => total + row.kills,0)
+  const rounds = rows.reduce((total,row) => total + row.turns,0)
+  const title = finale ? "CAMPAIGN COMPLETE" : win ? "VICTORY" : "DEFEAT"
+  const button = finale ? "New campaign" : win ? "Next chapter" : "Retry chapter"
+  const message = finale ? "The Regent has fallen. The ford is free."
+    : win ? "Squad restored for " + chapters[state.level+1].title + "."
+    : state.defeatReason === "Nightfall" ? "Nightfall. Secure the objective by turn 24."
+    : "The patrol fell. Check enemy reach with T before moving."
+  const stats = [
+    "Hits "+counts.hits+"/"+counts.attempts, counts.flanks+" flanks",
+    counts.restored+" HP healed", counts.intercepts+" intercepted", counts.pushes+" pushes"
+  ]
+  return {title,button,message,rows,stats,kills,rounds,win,finale}
+}
+
+function drawResults(c,state) {
+  const report = battleSummary(state)
+  const tint = report.win ? gold : red
+  giltFrame(c,214,86,852,625)
+  for (const sign of [-1,1]) laurel(c,640+sign*366,191,sign)
+  banner(c,report.title,640,158,report.finale?43:55,tint,"center")
+  label(c,report.message,640,209,21,ivory,"center")
+  const cast = state.units.filter(unit => !unit.side)
+  cast.forEach((member,index) => {
+    const x = 640 + 103*(index-(cast.length-1)/2)
+    const alive = member.hp || report.finale
+    oval(c,x,268,37,37,ink,alive ? gold : "#51616c",2)
     c.save()
-    if(!final && !u.hp) c.globalAlpha=0.42
-    drawChampion(c,u,x,305,1.04)
+    if (!alive) c.globalAlpha = 0.42
+    drawChampion(c,member,x,272,1)
     c.restore()
   })
-  const y0=final?380:416
-  for(const [i,row] of record.entries()) {
-    const y=y0+i*43
-    box(c,312,y-19,656,39,ink,null,4)
-    label(c,row.title,335,y,20,ivory)
-    label(c,row.kills+" kills",525,y,18,pale)
-    label(c,row.turns+" turns",627,y,18,pale)
-    label(c,row.alive+" survived",738,y,18,pale)
-    label(c,"Rank "+row.grade,944,y,19,color,"right")
-  }
-  const score=sum("kills")+" enemies defeated     •     "+sum("turns")+" turns"
-  label(c,score,640,528,25,color,"center")
+  const start = report.finale ? 343 : 376
+  report.rows.forEach((row,i) => {
+    const y = start + 42*i
+    box(c,302,y-18,676,37,ink,null,5)
+    label(c,row.title,321,y,19,ivory)
+    label(c,row.kills+" kills",516,y,18,pale)
+    label(c,row.turns+" turns",613,y,18,pale)
+    label(c,row.alive+" survived",723,y,18,pale)
+    label(c,"Rank "+row.grade,957,y,19,tint,"right")
+  })
+  label(c,report.kills+" enemies defeated    •    "+report.rounds+" turns",640,484,25,tint,"center")
+  label(c,report.stats.join("   ·   "),640,528,18,pale,"center",600,764)
   box(c,437,567,406,60,gold,ivory,6)
-  const action=final?"New campaign":won?"Next chapter":"Retry chapter"
-  label(c,action+"   [Enter]",640,597,22,ink,"center")
+  label(c,report.button+"   [Enter]",640,597,22,ink,"center")
+  label(c,"L   Review the battle log",640,658,17,pale,"center")
 }
 
 export function drawCurtain(c,s,ui) {
   if(!ui.help && !ui.history && !s.result) return
   box(c,0,0,1280,800,"#061523b8")
   if(ui.help) showFieldManual(c,ui.page)
-  else if(ui.history) showLog(c,s)
+  else if(ui.history) showLog(c,s,ui.page)
   else drawResults(c,s)
 }

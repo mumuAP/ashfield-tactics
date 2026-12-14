@@ -5,21 +5,42 @@ export function reach(s,u,skill) {
   return skill.max+Number(s.land[u.p]==="H" && skill.max>1)
 }
 
-export function inRange(s,u,p,skill,moved=false) {
-  if(!skill || !validTile(p) || (moved && skill.effect==="steady")) return false
-  if(skill.effect==="dash" && (u.pin || s.land[p]==="~")) return false
-  const d=distance(u.p,p)
-  return d>=skill.min && d<=reach(s,u,skill) && lineOfSight(s,u.p,p)
+// Geometry is independent of allegiance. It drives the painted range even on empty tiles.
+export function rangeProblem(state, actor, tile, ability, moved = false) {
+  if (!validTile(tile) || !ability || !actor?.hp) return "No valid order"
+  if (moved && ability.effect === "steady") return "Undo movement for Deadeye"
+  if (ability.effect === "dash") {
+    if (actor.pin) return "Pinned · Dash disabled"
+    if (state.land[tile] === "~") return "Cannot land in water"
+  }
+  if (state.land[tile] === "#") return "Stone wall"
+  const gap = distance(actor.p, tile)
+  const limit = reach(state, actor, ability)
+  if (gap < ability.min) return "Too close · minimum " + ability.min
+  if (gap > limit) return "Distance " + gap + " · limit " + limit
+  return lineOfSight(state, actor.p, tile) ? "" : "Wall blocks sight"
 }
 
-export function canTarget(s,u,p,skill,moved=false) {
-  if(!inRange(s,u,p,skill,moved)) return false
-  const t=occupy(s,p)
-  if(skill.aim==="open") return !t
-  if(skill.aim==="ground") return true
-  if(skill.aim==="self") return p===u.p
-  if(!t) return false
-  return skill.aim==="friend"?t.side===u.side:t.side!==u.side
+export function inRange(...args) {
+  return !rangeProblem(...args)
+}
+
+export function targetProblem(state, actor, tile, ability, moved = false) {
+  const reason = rangeProblem(state, actor, tile, ability, moved)
+  if (reason) return reason
+  const unit = occupy(state, tile)
+  switch (ability.aim) {
+    case "ground": return ""
+    case "open": return unit ? "Landing tile occupied" : ""
+    case "self": return tile === actor.p ? "" : "Target yourself"
+    case "friend": return unit?.side === actor.side ? "" : "Choose an ally"
+    case "enemy": return unit && unit.side !== actor.side ? "" : "Choose an enemy"
+    default: return "Unknown ability"
+  }
+}
+
+export function canTarget(...args) {
+  return targetProblem(...args) === ""
 }
 
 export function footprint(s,origin,p,skill) {
@@ -35,7 +56,7 @@ export function damagePreview(s,u,t,skill) {
   const forest=s.land[t.p]==="F"
   const high=s.land[u.p]==="H"
   const approach=direction(t.p,u.p)
-  const flank=approach!==t.face
+  const flank=approach!==0 && approach!==t.face
   const rear=approach===-t.face
   const armor=t.type==="Bulwark"?2:0
   const hit=Math.min(100,90+(high?10:0)-(forest?20:0)+(flank?5:0))
@@ -44,7 +65,7 @@ export function damagePreview(s,u,t,skill) {
   const mods=[]
   if(high) mods.push("High +10%")
   if(forest) mods.push("Forest −20%")
-  if(flank) mods.push(rear?"Rear +3":"Flank +2")
+  if(flank) mods.push(rear?"Rear +3 / +5%":"Flank +2 / +5%")
   if(armor) mods.push("Armor −2")
   if(ambush) mods.push("Ambush ×2")
   if(skill.effect==="push") {
@@ -54,7 +75,9 @@ export function damagePreview(s,u,t,skill) {
       if(s.land[q]==="X" || s.fire[q]) mods.push("Burn +3")
     }
   }
-  return {hit,min,max:min+2,mods,flank,forest}
+  const knockoutRolls = Math.max(0, Math.min(3, min+3-t.hp))
+  const ko = Math.round(hit * knockoutRolls / 3)
+  return {hit,min,max:min+2,mods,flank,forest,ko}
 }
 
 export function interceptingAlly(s,target) {

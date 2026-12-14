@@ -11,6 +11,7 @@ export function direction(a,b) {
 }
 
 export function lineOfSight(s,a,b) {
+  if(!validTile(a) || !validTile(b) || s.land[a]==="#") return false
   const dx=col(b)-col(a),dy=row(b)-row(a)
   const samples=Math.max(Math.abs(dx),Math.abs(dy))*2
   for(let i=1;i<samples;i++) {
@@ -18,6 +19,20 @@ export function lineOfSight(s,a,b) {
     if(s.land[p]==="#") return false
   }
   return s.land[b]!=="#"
+}
+
+export function coordinate(tile) {
+  if (!validTile(tile)) return "off board"
+  return String.fromCharCode(65 + col(tile)) + (row(tile) + 1)
+}
+
+export const bearings = [1, 12, -1, -12]
+export function facingName(face) {
+  return ["East", "South", "West", "North"][bearings.indexOf(face)]
+}
+
+export function turnRight(face) {
+  return bearings[(bearings.indexOf(face) + 1) % bearings.length]
 }
 
 export const terrain={

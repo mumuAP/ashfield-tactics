@@ -1,13 +1,12 @@
 import {ink,ivory,pale,aqua,red,gold,box,label,line,banner,poly,oval} from "./ink.js"
 import {drawChampion} from "./unitSprites.js"
-import {chapters,currentUnit,turnOrder} from "../rules/campaign.js"
+import {chapters,currentUnit,timeline} from "../rules/campaign.js"
 import {threatCaption,readThreat} from "./intentOverlay.js"
 import {moveAllowance} from "../rules/pathfinding.js"
-import {terrain} from "../rules/grid.js"
-import {describeTarget} from "../rules/tacticalPreview.js"
+import {terrain, coordinate, facingName, distance} from "../rules/grid.js"
 import {reach} from "../rules/hitChance.js"
 
-function initiativeBar(c,s) {
+function initiativeBar(c,s,ui) {
   box(c,0,0,1280,80,"#152936")
   poly(c,"#d07a3c",gold,18,48,27,23,31,35,42,9,56,42,39,66)
   poly(c,ivory,null,31,50,41,29,47,47,39,61)
@@ -15,14 +14,21 @@ function initiativeBar(c,s) {
   label(c,"THE CINDER MARCH",68,58,15,pale)
   label(c,"TURN",281,24,16,pale,"center")
   banner(c,String(s.round).padStart(2,"0"),281,53,32,ivory,"center")
-  for(const [i,u] of turnOrder(s).entries()) {
-    const x=330+i*77
-    const color=u.side?red:aqua
-    box(c,x,8,66,64,u.side?"#532d36":"#20455b",i?color:gold,6,i?1:3)
-    drawChampion(c,u,x+33,44,0.94)
-    box(c,x+1,9,16,18,ink,null,4)
-    label(c,i+1,x+9,18,14,i?color:gold,"center")
-  }
+  const upcoming = timeline(s)
+  upcoming.forEach(({actor, round}, i) => {
+    const left = 330 + 77 * i
+    const side = actor.side ? red : aqua
+    const focus = actor.id === ui.inspect?.id
+    const border = focus ? ivory : i === 0 ? gold : side
+    const newRound = i && round !== upcoming[i-1].round
+    box(c,left,8,66,64,actor.side ? "#532d36" : "#20455b",border,6,focus || !i ? 3 : 1)
+    if (newRound) line(c,gold,3,left-5,14,left-5,66)
+    drawChampion(c,actor,left+33,42,0.86)
+    box(c,left+2,10,18,18,ink,null,4)
+    label(c,i+1,left+11,19,14,border,"center")
+    box(c,left+7,64,52,5,ink,null,2)
+    box(c,left+7,64,52*actor.hp/actor.max,5,side,null,2)
+  })
   label(c,"CHAPTER "+(s.level+1)+" / "+chapters.length,960,25,17,gold)
   banner(c,chapters[s.level].title,959,54,27,ivory)
   box(c,1210,17,48,45,ink,"#647581",5)
@@ -42,8 +48,13 @@ function initiativeBar(c,s) {
     label(c,n+" remaining",238,100,18,red)
     label(c,"TURN ORDER   ›",493,100,18,pale,"center")
   }
-  const enemy=currentUnit(s)?.side
-  label(c,s.result?"BATTLE OVER":enemy?"ENEMY PHASE":"YOUR TURN",922,100,19,enemy?red:aqua,"right")
+  const enemy = currentUnit(s)?.side
+  if (!s.result && !enemy) {
+    box(c,636,85,142,30,ui.danger?"#832c37":"#253946",ui.danger?red:"#526777",5)
+    label(c,ui.danger?"T   Hide risk":"T   Danger",707,100,17,ui.danger?ivory:pale,"center")
+  }
+  const phase = s.result ? "COMPLETE" : enemy ? "ENEMY ACTS" : ui.inspect ? "INSPECT" : "YOUR TURN"
+  label(c,phase,925,100,18,enemy?red:aqua,"right")
 }
 
 function drawSkillMark(c,k,x,y,tint) {
@@ -83,24 +94,39 @@ function drawSkillMark(c,k,x,y,tint) {
   c.restore()
 }
 
-function unitCard(c,s,unit) {
-  const x=958
-  box(c,x,108,292,497,ink,"#43616e",6)
-  const color=unit.side?red:aqua
-  const status=unit.pin?"Pinned":unit.guard?"Guarding":unit.haste?"Haste":unit.enraged?"Enraged":"Ready"
-  label(c,unit.side?"ENEMY INTEL":"ALLY INTEL",x+146,135,18,color,"center")
-  drawChampion(c,unit,x+146,204,1.75)
-  banner(c,unit.type,x+146,274,28,ivory,"center")
-  label(c,status+"   ·   "+unit.hp+" / "+unit.max+" HP",x+146,308,19,color,"center")
-  label(c,"Move "+moveAllowance(unit)+"    Speed "+unit.speed,x+146,340,18,pale,"center")
-  for(const [i,k] of unit.skills.entries()) {
-    drawSkillMark(c,k,x+32,386+42*i,gold)
-    label(c,k.name,x+59,386+42*i,18,ivory)
-    label(c,k.min+"–"+reach(s,unit,k),x+265,386+42*i,18,gold,"right")
-  }
-  label(c,"Dots show movement",x+146,513,17,pale,"center")
-  label(c,"Stripes show basic attack",x+146,539,17,pale,"center")
-  label(c,"Esc   Return to orders",x+146,579,18,gold,"center")
+function conditions(unit) {
+  const marks = []
+  if (unit.pin) marks.push("Pinned")
+  if (unit.guard) marks.push("Guarding")
+  if (unit.haste) marks.push("Haste")
+  if (unit.enraged) marks.push("Enraged")
+  if (unit.type === "Bulwark") marks.push("Armor 2")
+  return marks.join(" · ") || "Ready"
+}
+
+function unitCard(c,state,unit) {
+  const tint = unit.side ? red : aqua
+  const title = unit.side ? "ENEMY" : "ALLY"
+  const tile = coordinate(unit.p)
+  const order = state.queue.indexOf(unit.id)
+  const next = order < 0 ? "Acted" : order === 0 ? "Acting" : "Acts in " + order
+  const [ground, trait] = terrain[state.land[unit.p]]
+  box(c,958,107,292,499,ink,tint,7)
+  label(c,title+"   /   "+tile+"   /   "+next,1104,137,18,tint,"center")
+  drawChampion(c,unit,1104,193,1.35)
+  banner(c,unit.type+"   "+unit.hp+"/"+unit.max,1104,252,25,ivory,"center")
+  label(c,conditions(unit)+" · Faces "+facingName(unit.face),1104,284,18,gold,"center",600,271)
+  label(c,"Move "+moveAllowance(unit)+"    Speed "+unit.speed,1104,312,17,pale,"center")
+  unit.skills.forEach((skill, i) => {
+    const y = 353 + 40*i
+    drawSkillMark(c,skill,988,y,gold)
+    label(c,skill.name,1012,y,18,ivory)
+    label(c,skill.min+"–"+reach(state,unit,skill),1231,y,18,tint,"right")
+  })
+  const surface = state.fire[unit.p] ? "Fire · −3 HP at turn end" : ground+" · "+trait
+  label(c,surface,1104,482,17,ivory,"center",600,264)
+  label(c,"Dots move · Stripes attack",1104,520,17,pale,"center")
+  label(c,"Esc   Return to orders",1104,572,18,gold,"center")
 }
 
 function enemyOrders(c,s) {
@@ -117,83 +143,114 @@ function enemyOrders(c,s) {
   label(c,note,1104,438,17,gold,"center")
 }
 
-function commands(c,s,ui,a) {
-  const {u,skill,route,t,p,forecast}=a
-  box(c,944,93,320,640,"#192f3c","#46616a",8)
-  box(c,959,108,75,75,"#183f57","#538799",6)
-  drawChampion(c,u,997,151,1.14)
-  banner(c,u.type,1049,126,29,u.side?red:ivory)
-  label(c,u.hp+" / "+u.max+" HP",1050,156,18,aqua)
-  box(c,1050,173,193,8,ink,null,4)
-  box(c,1050,173,193*u.hp/u.max,8,aqua,null,4)
-  label(c,"Move "+moveAllowance(u)+"     Speed "+u.speed+"     Range "+skill.min+"–"+reach(s,u,skill),961,210,18,pale,"left",600,285)
-  if(u.side) enemyOrders(c,s)
-  else for(const [i,k] of [...u.skills.entries(),[3,{name:"Wait"}]]) {
-    const y=236+i*57,active=i===ui.slot
-    box(c,959,y,290,49,active?"#644c2e":"#233e4d",active?gold:"#416272",5,active?2:1)
-    box(c,969,y+9,31,31,active?gold:ink,null,5)
-    label(c,i+1,984,y+24,19,active?ink:pale,"center")
-    drawSkillMark(c,k,1026,y+24,active?gold:pale)
-    label(c,k.name,1051,y+24,20,active?gold:ivory,"left",650,142)
-    label(c,i===3?"END":k.min+"–"+reach(s,u,k),1234,y+24,17,pale,"right")
+function damageText(hit) {
+  return hit.min + "–" + hit.max + " DMG   ·   " + hit.hit + "% hit"
+}
+
+export function orderDetails(state, ui, action) {
+  const {u, t, p, skill, route, forecast, contacts, allies, ignite} = action
+  const [ground, property] = terrain[state.land[p]]
+  const terrainLine = state.fire[p] ? "Fire −3 HP · " + state.fire[p] + " turns" : property
+  const danger = action.exposed.length
+  const risk = danger ? danger + " foes in reach" : "Outside hostile reach"
+  if (u.side) return [skill.name, skill.info]
+  if (ui.warning) return ["Check your order", ui.warning]
+  if (route) {
+    const price = "Move " + route.cost + " / " + moveAllowance(u)
+    const cost = route.loss ? price + "   −" + route.loss + " HP" : price
+    const best = action.options[0]
+    const follow = best ? best.target.type + "   " + damageText(best) : terrainLine
+    return [cost, ui.danger ? risk : follow]
   }
-  const locked=ui.moved && skill.effect==="steady"
-  const instruction=u.pin?"Pinned · act without moving":locked?"Undo movement to use Deadeye":skill.info
-  if(!u.side) label(c,instruction,960,483,18,gold,"left",500,292)
-  const [name,effect]=terrain[s.land[p]]
-  box(c,959,506,290,100,ink,"#385161",6)
-  label(c,t?t.type+"  ·  "+t.hp+" HP":name,973,527,20,t?.side?red:ivory)
-  let main=effect
-  let hint=ui.moved?"Z   Undo move":t?name:"Click a blue tile to move"
-  if(t && t!==u) {
-    const k=t.skills[0]
-    main="Move "+moveAllowance(t)+"   Speed "+t.speed+"   Range "+k.min+"–"+reach(s,t,k)
-    if(!a.valid) hint=describeTarget(s,u,t,skill,ui.moved) || name
+  if (action.friendly) {
+    const names = allies.map(unit => unit.type).join(", ")
+    return ["Friendly fire · " + names, ui.armed ? "Repeat to commit · Esc cancels" : "Allies inside the blast"]
   }
-  if(route) {
-    main="Move cost "+route.cost+(route.loss?"   HP −"+route.loss:"")
-    const opt=a.options[0]
-    hint=opt?opt.target.type+"   "+opt.min+"–"+opt.max+" DMG   "+opt.hit+"%":effect
-  } else if(forecast) {
-    main="DMG "+forecast.min+"–"+forecast.max+"     HIT "+forecast.hit+"%"
-    hint=forecast.mods.join("  ") || name
-  } else if(a.valid && skill.effect==="heal") {
-    main="Restore "+Math.min(t.max-t.hp,skill.power)+" HP"
-  } else if(a.valid && skill.aim==="ground") {
-    main=a.losses.size+" in blast area"
-    hint=a.friendly?"Warning · Friendly fire":"Ignites grass for 3 turns"
+  if (forecast) {
+    const effects = forecast.effects.join(" · ")
+    return [damageText(forecast), effects || forecast.mods.join(" · ") || terrainLine]
   }
-  if(s.fire[p] && !forecast) hint="Burning · "+s.fire[p]+" turns left"
-  if(a.valid && skill.effect==="dash") {
-    main="Dash · ends turn"
-    hint=s.fire[p] || s.land[p]==="X"?"Warning · 3 damage":"Safe landing"
+  if (action.valid) {
+    switch (skill.effect) {
+      case "heal": {
+        const gain = Math.min(t.max - t.hp, skill.power)
+        return ["Heal " + gain + " HP", gain ? "After Mend · " + (t.hp+gain) + "/" + t.max : "Already at full health"]
+      }
+      case "guard": {
+        const protectedUnits = state.units.filter(v => v.hp && !v.side && distance(v.p,p) === 1)
+        return ["Intercept one hit", protectedUnits.map(v => v.type).join(", ") || "No adjacent allies"]
+      }
+      case "haste": return ["+2 movement", [t.pin && "Remove pin", state.fire[p] && "Douse tile"].filter(Boolean).join(" · ") || "Until next action"]
+      case "dash": return ["Dash · ends turn", action.hazard ? "Landing costs 3 HP" : "Clear landing"]
+      default: return [contacts.length + " targets", ignite.length + " grass tiles ignite"]
+    }
   }
-  if(a.valid && skill.effect==="guard") {
-    main="Intercept one attack"
-    hint="Click self to confirm"
+  if (t === u) {
+    const hint = ui.moved ? "Z undoes movement" : "N finds a target"
+    return [u.pin ? "Pinned · act in place" : ground + " · " + terrainLine, hint]
   }
-  if(a.valid && skill.effect==="haste") {
-    main="Cleanse · +2 move"
-    hint="Also extinguishes this tile"
+  if (ui.danger) return [risk, action.exposed.map(v => v.type).join(" · ") || terrainLine]
+  return [t ? conditions(t) : terrainLine, action.issue]
+}
+
+function skillButtons(c,state,ui,actor) {
+  const actions = actor.skills.concat({name:"Wait"})
+  actions.forEach((ability,index) => {
+    const selected = index === ui.slot
+    const top = 236 + 57 * index
+    const blocked = ability.effect === "steady" && ui.moved || ability.effect === "dash" && actor.pin
+    const tint = blocked ? "#94a5ab" : selected ? gold : ivory
+    const range = index === 3 ? "END" : ability.min + "–" + reach(state,actor,ability)
+    box(c,959,top,290,49,selected ? "#614829" : "#233e4d",selected ? gold : "#476575",6,selected?2:1)
+    box(c,969,top+9,31,31,selected ? gold : ink,null,5)
+    label(c,index+1,984,top+24,19,selected ? ink : pale,"center")
+    drawSkillMark(c,ability,1026,top+24,tint)
+    label(c,ability.name,1050,top+24,20,tint,"left",650,133)
+    label(c,blocked?"LOCK":range,1237,top+24,17,blocked?red:pale,"right")
+  })
+}
+
+function commands(c,state,ui,a) {
+  const {u,skill,t,p} = a
+  const tint = u.side ? red : aqua
+  box(c,944,93,320,640,"#192f3c","#46616a",9)
+  if (ui.inspect) {
+    unitCard(c,state,ui.inspect)
+  } else {
+    box(c,959,108,75,75,"#142634",tint,8)
+    drawChampion(c,u,997,151,1.13)
+    banner(c,u.type,1048,125,28,ivory)
+    label(c,u.hp+" / "+u.max+" HP",1049,154,18,tint)
+    box(c,1049,172,195,9,ink,null,4)
+    box(c,1049,172,195*u.hp/u.max,9,tint,null,4)
+    const facing = (u.side ? "" : "R  ") + facingName(u.face)
+    label(c,facing,1243,154,15,gold,"right")
+    const stats = ["Move "+(ui.moved ? 0 : moveAllowance(u)), "Speed "+u.speed, "Range "+skill.min+"–"+reach(state,u,skill)]
+    label(c,stats.join("     "),1104,210,18,pale,"center",600,290)
+    if (u.side) enemyOrders(c,state)
+    else {
+      skillButtons(c,state,ui,u)
+      const tip = ui.danger ? "Red numbers count possible foes" : skill.info
+      label(c,tip,1104,483,18,gold,"center",500,292)
+    }
+    const alert = a.friendly || ui.warning
+    const [summary, note] = orderDetails(state,ui,a)
+    const name = t ? t.type+"  ·  "+t.hp+" HP" : terrain[state.land[p]][0]
+    box(c,959,505,290,102,ink,alert ? red : "#476575",7)
+    label(c,name,972,527,19,t?.side ? red : ivory,"left",650,211)
+    label(c,coordinate(p),1234,527,17,pale,"right")
+    label(c,summary,972,556,20,alert ? red : a.forecast ? gold : aqua,"left",650,264)
+    label(c,note,972,584,17,ivory,"left",500,264)
   }
-  if(t===u && skill.aim==="enemy" && !u.side && !u.pin) {
-    main=ui.moved?"Choose a target":"Move or attack"
-    hint=ui.moved?"Z   Undo move":name+"  ·  "+effect
-  }
-  if(u.side) {
-    main=skill.info
-    const ally=turnOrder(s).find(v=>!v.side)
-    hint=ally?"Next ally  ·  "+ally.type:"Watch the turn order"
-  }
-  label(c,main,973,556,20,forecast?gold:aqua,"left",650,262)
-  label(c,hint,973,584,18,pale,"left",500,262)
-  if(ui.inspect) unitCard(c,s,ui.inspect)
-  label(c,"BATTLE LOG    [L]",960,632,18,gold)
-  for(const [i,v] of s.log.slice(0,3).entries()) label(c,v,960,659+i*26,18,i?pale:ivory,"left",500,289)
+  label(c,"BATTLE LOG    [L]",960,632,17,gold)
+  state.log.slice(0,3).forEach((message,index) => {
+    const color = message.startsWith("Miss") ? red : index ? pale : ivory
+    label(c,message,960,659+index*26,18,color,"left",500,288)
+  })
 }
 
 export function drawHud(c,s,ui,a) {
-  initiativeBar(c,s)
+  initiativeBar(c,s,ui)
   if(a) commands(c,s,ui,a)
   for(const [x,col,name] of [[19,aqua,"Move"],[138,red,"Attack"],[267,gold,"Active"]]) {
     box(c,x,757,22,22,col+"40",col,3,2)
@@ -205,6 +262,6 @@ export function drawHud(c,s,ui,a) {
   label(c,ui.muted?"M  Off":"M  On",780,768,17,pale,"center")
   label(c,"Seed  "+s.seed,923,768,17,pale,"right",600,99)
   box(c,946,746,317,43,"#284858","#507682",5)
-  const button=a?.u.side?"Enemy acting…":ui.moved?"Undo move    [Z]":"End turn    [Space]"
+  const button=a?.u.side?"Enemy acting…":ui.moved || ui.rotated?"Undo plan    [Z]":"End turn    [Space]"
   label(c,s.result?"Battle over":button,1104,768,19,ivory,"center")
 }

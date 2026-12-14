@@ -6,8 +6,19 @@
 <link rel="icon" href="data:,">
 <style>
 body { margin:0; background:#09151c; display:grid; place-items:center; height:100vh }
-canvas { width:min(100vw,160vh); height:auto; touch-action:none }
+canvas { width:min(100vw,160vh); height:auto; touch-action:none; outline-offset:-3px }
+canvas:focus-visible { outline:2px solid #ffd483 }
+.reader { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
 </style>
-<canvas width="1280" height="800" aria-label="Ashfield tactics. H opens field manual."></canvas>
+<canvas width="1280" height="800" tabindex="0" role="application"
+  aria-label="Ashfield tactics" aria-describedby="controls">
+  Ashfield needs a browser with Canvas enabled.
+</canvas>
+<aside class="reader">
+  <p id="controls">Use arrows to explore the board. F confirms. Use 1 through 3 to select skills.
+    Space waits. Z undoes a move. Tab inspects units. H opens help. T toggles danger.
+    Press R to turn clockwise before waiting. Press N to find the next legal target.</p>
+  <output id="orders" aria-live="polite" aria-atomic="true"></output>
+</aside>
 <script type="module" src="src/main.js"></script>
 </html>

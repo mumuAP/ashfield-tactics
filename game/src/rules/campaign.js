@@ -49,7 +49,8 @@ export function beginChapter(seed=1,level=0,record=[]) {
   const order=units.toSorted((a,b)=>b.speed-a.speed).map(u=>u.id)
   return {seed,rng:(seed+level)>>>0,level,record,units,order,queue:order.slice(),
     round:1,land:map.land.join(""),fire:{},log:[map.intro],
-    result:null,steps:0,events:[]}
+    result:null,steps:0,events:[],defeatReason:"",
+    totals:{attempts:0,hits:0,restored:0,intercepts:0,pushes:0,flanks:0}}
 }
 
 export function continueCampaign(s) {
@@ -68,11 +69,22 @@ export function currentUnit(s) {
   return s.units[s.queue[0]]
 }
 
-export function turnOrder(s) {
-  const ids=s.order.filter(id=>s.units[id].hp>0)
-  const row=s.queue.slice()
-  while(row.length<8 && ids.length) row.push(...ids)
-  return row.slice(0,8).map(id=>s.units[id])
+export function timeline(state) {
+  const entries = []
+  if (state.result) return entries
+  for (let round = state.round; round <= 24; round++) {
+    const order = round === state.round ? state.queue : state.order
+    for (const id of order) {
+      const actor = state.units[id]
+      if (actor.hp) entries.push({actor, round})
+      if (entries.length === 8) return entries
+    }
+  }
+  return entries
+}
+
+export function turnOrder(state) {
+  return timeline(state).map(entry => entry.actor)
 }
 
 export function occupy(s,p) {
@@ -82,6 +94,6 @@ export function occupy(s,p) {
 export function results(s) {
   const kills=s.units.filter(u=>u.side && !u.hp).length
   const alive=s.units.filter(u=>!u.side && u.hp).length
-  return {kills,alive,turns:s.round,title:chapters[s.level].title,
+  return {kills,alive,turns:s.round,title:chapters[s.level].title,totals:{...s.totals},
     grade:s.result==="loss"?"D":alive===chapters[s.level].team.length && s.round<=6?"S":alive>=3?"A":"B"}
 }

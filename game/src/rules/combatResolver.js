@@ -1,5 +1,5 @@
 import {currentUnit,occupy,enemyDefeated} from "./campaign.js"
-import {direction} from "./grid.js"
+import {bearings, coordinate, direction, facingName, validTile} from "./grid.js"
 import {movementPaths,entryDamage} from "./pathfinding.js"
 import {canTarget,damagePreview,footprint,interceptingAlly} from "./hitChance.js"
 import {wound,knockBack,spreadFire} from "./statusEffects.js"
@@ -9,37 +9,57 @@ function roll(s,sides) {
   return 1+Math.floor(s.rng/4294967296*sides)
 }
 
-export function planMove(state,to) {
-  if(state.result) return null
-  const route=movementPaths(state,currentUnit(state)).get(to)
-  if(!route) return null
-  const s=structuredClone(state)
-  s.events=[]
-  const u=currentUnit(s)
-  if(to!==u.p) {
-    u.face=direction(route.path.at(-2),to)
-    u.p=to
-    if(route.loss) wound(s,u,route.loss,"Burn")
+export function planMove(state, destination, facing) {
+  if (state.result || !validTile(destination)) return null
+  if (facing !== undefined && !bearings.includes(facing)) return null
+  const original = currentUnit(state)
+  if (!original?.hp) return null
+  const route = movementPaths(state, original).get(destination)
+  if (!route) return null
+
+  const draft = structuredClone(state)
+  draft.events = []
+  const actor = currentUnit(draft)
+  if (route.cost > 0) {
+    actor.p = destination
+    actor.face = direction(route.path.at(-2), destination)
+    if (route.loss) wound(draft, actor, route.loss, "Burn")
   }
-  return {s,route}
+  if (facing !== undefined) actor.face = facing
+  return { s: draft, route }
 }
 
-function strike(s,u,target,skill) {
-  const f=damagePreview(s,u,target,skill)
-  const die=roll(s,100)
-  if(die>f.hit) {
-    const text="Miss · "+(f.forest?"Forest −20%":"Accuracy")+" · "+die+" vs "+f.hit
-    s.log.unshift(text)
-    s.events.push({p:target.p,text})
+function strike(state, attacker, intended, ability) {
+  const estimate = damagePreview(state, attacker, intended, ability)
+  const offensive = !attacker.side && intended.side
+  const die = roll(state, 100)
+  if (offensive) state.totals.attempts++
+  if (die > estimate.hit) {
+    const cause = estimate.forest ? "Forest −20%" : "Accuracy"
+    const text = ["Miss", cause, die + " vs " + estimate.hit,coordinate(intended.p)].join(" · ")
+    state.log.unshift(text)
+    state.events.push({ p: intended.p, text })
     return
   }
-  const guard=interceptingAlly(s,target)
-  const t=guard || target
-  if(guard) guard.guard=false
-  wound(s,t,f.min+roll(s,3)-1,guard?"Intercept":skill.name)
-  if(!t.hp || guard) return
-  if(skill.effect==="pin") t.pin=true
-  if(skill.effect==="push") knockBack(s,u,t)
+  if (offensive) {
+    state.totals.hits++
+    if (estimate.flank) state.totals.flanks++
+  }
+  const guard = interceptingAlly(state, intended)
+  const recipient = guard ?? intended
+  if (guard) {
+    guard.guard = false
+    if (!guard.side) state.totals.intercepts++
+  }
+  const amount = estimate.min + roll(state, 3) - 1
+  wound(state, recipient, amount, guard ? "Intercept" : ability.name)
+  if (guard || !recipient.hp) return
+  if (ability.effect === "pin") recipient.pin = true
+  if (ability.effect === "push") {
+    const start = recipient.p
+    knockBack(state, attacker, recipient)
+    if (start !== recipient.p && offensive) state.totals.pushes++
+  }
 }
 
 function cast(s,u,p,skill) {
@@ -50,18 +70,30 @@ function cast(s,u,p,skill) {
     if(entryDamage(s,p)) wound(s,u,entryDamage(s,p),"Burn")
     return
   }
-  if(["self","friend"].includes(skill.aim)) {
-    const t=occupy(s,p)
-    const before=t.hp
-    if(skill.effect==="heal") t.hp=Math.min(t.max,t.hp+skill.power)
-    s.events.push({p:t.p,text:skill.effect==="heal"?"+"+(t.hp-before)+" HP":skill.name})
-    if(skill.effect==="guard") t.guard=true
-    if(skill.effect==="haste") {
-      t.pin=false
-      t.haste=true
-      delete s.fire[p]
+  if (skill.aim === "self" || skill.aim === "friend") {
+    const ally = occupy(s, p)
+    const changes = []
+    if (skill.effect === "heal") {
+      const restored = Math.min(ally.max - ally.hp, skill.power)
+      ally.hp += restored
+      s.totals.restored += restored
+      changes.push("+" + restored + " HP")
     }
-    s.log.unshift(t.type+" · "+skill.name)
+    if (skill.effect === "guard") {
+      ally.guard = true
+      changes.push("Guard ready")
+    }
+    if (skill.effect === "haste") {
+      if (ally.pin) changes.push("Freed")
+      if (s.fire[p]) changes.push("Doused")
+      ally.pin = false
+      ally.haste = true
+      delete s.fire[p]
+      changes.push("+2 move")
+    }
+    const text = changes.join(" · ")
+    s.events.push({ p, text })
+    s.log.unshift(ally.type + " · " + text)
     return
   }
   for(const q of footprint(s,u.p,p,skill)) {
@@ -71,39 +103,53 @@ function cast(s,u,p,skill) {
   }
 }
 
-function finishTurn(s) {
-  s.steps++
-  s.queue=s.queue.slice(1).filter(id=>s.units[id].hp)
-  const living=side=>s.units.some(t=>t.hp && t.side===side)
-  if(!s.queue.length && living(0) && !enemyDefeated(s)) {
-    spreadFire(s)
-    if(living(0) && !enemyDefeated(s)) {
-      if(s.round===24) s.result="loss"
-      else s.round++
-    }
-    s.queue=s.order.filter(id=>s.units[id].hp)
+function objective(state) {
+  if (!state.units.some(unit => !unit.side && unit.hp)) {
+    state.defeatReason = "The patrol fell"
+    return "loss"
   }
-  if(!living(0)) s.result="loss"
-  else if(enemyDefeated(s)) s.result="win"
-  if(!s.result) currentUnit(s).guard=false
-  s.log=s.log.slice(0,50)
-  return s
+  return enemyDefeated(state) ? "win" : null
+}
+
+function finishTurn(state) {
+  const alive = id => state.units[id].hp > 0
+  state.steps++
+  state.queue = state.queue.slice(1).filter(alive)
+  state.result = objective(state)
+  if (!state.result && !state.queue.length) {
+    spreadFire(state)
+    state.result = objective(state)
+    if (!state.result && state.round >= 24) {
+      state.defeatReason = "Nightfall"
+      state.result = "loss"
+    }
+    if (!state.result) {
+      state.round++
+      state.queue = state.order.filter(alive)
+      state.log.unshift("Turn " + state.round + " begins")
+    }
+  }
+  if (state.result) state.queue = []
+  else currentUnit(state).guard = false
+  state.log.length = Math.min(60, state.log.length)
+  return state
 }
 
 // A move is provisional until a valid skill or wait commits the turn.
-export function resolveTurn(state,{to,slot,target}) {
-  const plan=planMove(state,to)
-  if(!plan) return null
-  const {s,route}=plan
-  const u=currentUnit(s)
-  const wasHasty=u.haste
-  if(slot===3) s.log.unshift(u.type+" held position")
-  else {
-    const skill=u.skills[slot]
-    if(!canTarget(s,u,target,skill,route.cost>0)) return null
-    cast(s,u,target,skill)
+export function resolveTurn(state, order) {
+  if (!Number.isInteger(order?.slot) || order.slot < 0 || order.slot > 3) return null
+  const prepared = planMove(state, order.to, order.face)
+  if (!prepared) return null
+  const { s: draft, route } = prepared
+  const actor = currentUnit(draft)
+  const skill = actor.skills[order.slot]
+  actor.haste = false
+  if (order.slot === 3) {
+    draft.log.unshift(actor.type + " held " + coordinate(actor.p) + " · " + facingName(actor.face))
+  } else {
+    if (!canTarget(draft, actor, order.target, skill, route.cost > 0)) return null
+    cast(draft, actor, order.target, skill)
   }
-  if(wasHasty && !(u.skills[slot]?.effect==="haste" && target===u.p)) u.haste=false
-  u.pin=false
-  return finishTurn(s)
+  actor.pin = false
+  return finishTurn(draft)
 }

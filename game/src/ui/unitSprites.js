@@ -1,25 +1,77 @@
 import {ink,ivory,gold,oval,line,box,poly} from "./ink.js"
 
-// Local coordinates around the belt. The same figures fill the initiative portraits.
-export function drawChampion(c,u,x,y,scale=1) {
-  c.save()
-  c.translate(x,y)
-  const boss=u.type==="Regent",shaman=u.type==="Shaman",swift=u.type==="Kestrel"
-  if(boss) {
-    scale*=1.1
-    c.translate(0,3*scale)
+const uniforms = {
+  Shaman:"#973b78", Regent:"#691941", Kestrel:"#37419c",
+  Pyre:"#6546af", Ranger:"#16788c", Slinger:"#a4382e"
+}
+const allies = {light:"#57dafa",mid:"#1961ae",deep:"#203766"}
+const host = {light:"#ff7658",mid:"#c83c3e",deep:"#702637"}
+
+function royalMantle(c, enraged) {
+  const trim = enraged ? "#ff7333" : gold
+  oval(c,0,-3,29,28,null,trim,2)
+  if (enraged) {
+    const halo = c.createRadialGradient(0,-4,8,0,-4,34)
+    halo.addColorStop(0,"#ffcf52")
+    halo.addColorStop(1,"#ff4a1800")
+    oval(c,0,-4,34,34,halo)
+    for (let i = -2; i <= 2; i++) {
+      const x = i * 11
+      poly(c,"#ffc152","#a43423",x-4,-14,x,-31,x+6,-17,x+2,-8)
+    }
   }
-  if(swift) c.translate(0,4*scale)
-  c.scale(u.side?-scale:scale,scale)
-  c.lineJoin="round"
-  c.lineCap="round"
-  const ranger=u.type==="Ranger",mage=u.type==="Pyre",healer=u.type==="Oracle"
-  const heavy=["Bulwark","Warden"].includes(u.type)
-  const sling=u.type==="Slinger"
-  const light=u.side?"#ff7658":"#57dafa"
-  const mid=u.side?"#c83c3e":"#1961ae"
-  const deep=u.side?"#702637":"#203766"
-  const cloth=shaman?"#973b78":boss?"#691941":swift?"#37419c":mage?"#6546af":ranger?"#16788c":mid
+  for (const sign of [-1,1]) {
+    c.save()
+    c.scale(sign,1)
+    poly(c,"#982f42",ink,6,0,22,-13,30,-9,28,17,16,8,10,14)
+    line(c,trim,2,11,1,22,-8,27,-6)
+    line(c,"#642038",2,18,0,25,8)
+    c.restore()
+  }
+}
+
+function drawShield(c, unit, colors) {
+  c.save()
+  c.translate(-10,8)
+  if (unit.side) {
+    // An angular tower shield keeps the heavy enemy distinct in monochrome.
+    poly(c,"#a5afbc",ink,-15,-12,0,-17,15,-12,12,8,0,17,-12,8)
+    poly(c,colors.deep,ink,-12,-10,0,-13,12,-10,9,6,0,13,-9,6)
+    for (const x of [-5,0,5]) line(c,colors.light,2,x,-7,x,6-Math.abs(x))
+    line(c,gold,2,-9,-2,9,-2)
+  } else {
+    const rim = unit.guard ? "#aeffff" : gold
+    oval(c,0,0,15,15,rim,ink,2.5)
+    oval(c,0,0,12,12,colors.mid,colors.deep)
+    poly(c,colors.deep,null,-11,1,11,-2,7,8,0,11,-8,8)
+    poly(c,rim,ink,0,-9,7,0,0,9,-7,0)
+    oval(c,0,0,3,3,ivory)
+    if (unit.guard) oval(c,0,0,18,18,null,colors.light,2)
+  }
+  c.restore()
+}
+
+// Portraits keep their faction orientation. Board pieces turn with east/west orders.
+export function drawChampion(c, u, x, y, scale=1, board=false) {
+  const boss = u.type === "Regent"
+  const shaman = u.type === "Shaman"
+  const swift = u.type === "Kestrel"
+  const ranger = u.type === "Ranger"
+  const mage = u.type === "Pyre"
+  const healer = u.type === "Oracle"
+  const heavy = u.type === "Bulwark" || u.type === "Warden"
+  const sling = u.type === "Slinger"
+  const colors = u.side ? host : allies
+  const {light,mid,deep} = colors
+  const cloth = uniforms[u.type] ?? mid
+  const orientation = board && Math.abs(u.face) === 1 ? u.face : u.side ? -1 : 1
+  const size = boss ? 1.08 * scale : scale
+  const baseline = swift ? 3 : boss ? 2 : 0
+  c.save()
+  c.translate(x,y + baseline * size)
+  c.scale(orientation * size,size)
+  c.lineJoin = "round"
+  c.lineCap = "round"
   const rim="#202033"
   const steel="#dce8ed"
   const shade="#7393ad"
@@ -29,11 +81,10 @@ export function drawChampion(c,u,x,y,scale=1) {
     line(c,ink,w+3,a,b,d,e)
     line(c,color,w,a,b,d,e)
   }
-  if(boss) {
-    oval(c,0,-3,29,28,null,u.enraged?"#ff5726":gold,2)
-    for(const sign of [-1,1]) {
-      F(mid,sign*6,0,sign*22,-13,sign*30,-9,sign*28,17,sign*16,8,sign*10,14)
-      line(c,gold,2,sign*11,1,sign*22,-8,sign*27,-6)
+  if (boss) royalMantle(c, u.enraged)
+  if (u.haste) {
+    for (const dy of [0,7]) {
+      line(c,"#81ffda",2,-30,4+dy,-17,4+dy)
     }
   }
   if(healer) {
@@ -130,12 +181,6 @@ export function drawChampion(c,u,x,y,scale=1) {
   }
   line(c,light,3,-9,-2,2,2,9,0)
   gem(1,4,4,gold)
-  if(heavy) {
-    oval(c,-10,8,15,15,gold,ink,2.5)
-    oval(c,-10,8,12,12,mid,deep)
-    poly(c,deep,null,-21,9,1,6,-3,16,-10,19,-18,16)
-    gem(-10,8,9,gold)
-    oval(c,-10,8,3,3,ivory)
-  }
+  if (heavy) drawShield(c,u,colors)
   c.restore()
 }

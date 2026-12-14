@@ -36,7 +36,8 @@ export function planIntent(s,actor=currentUnit(s)) {
 }
 
 export function nextThreat(s) {
-  const order=[...s.queue,...s.order]
+  if(s.result) return null
+  const order=s.round===24?s.queue:[...s.queue,...s.order]
   const foe=order.map(i=>s.units[i]).find(u=>u.side && u.hp)
   if(!foe) return null
   const action=planIntent(s,foe)
