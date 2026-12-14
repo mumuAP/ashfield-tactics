@@ -1,5 +1,6 @@
 export const tiles=Array.from({length:96},(_,i)=>i)
 export const col=p=>p%12
+export const validTile=p=>Number.isInteger(p) && p>=0 && p<96
 export const row=p=>Math.floor(p/12)
 export const distance=(a,b)=>Math.abs(col(a)-col(b))+Math.abs(row(a)-row(b))
 export const adjacent=p=>[p-12,p+1,p+12,p-1].filter(q=>q>=0 && q<96 && distance(q,p)===1)

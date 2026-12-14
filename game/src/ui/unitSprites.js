@@ -4,6 +4,12 @@ import {ink,ivory,gold,oval,line,box,poly} from "./ink.js"
 export function drawChampion(c,u,x,y,scale=1) {
   c.save()
   c.translate(x,y)
+  const boss=u.type==="Regent",shaman=u.type==="Shaman",swift=u.type==="Kestrel"
+  if(boss) {
+    scale*=1.1
+    c.translate(0,3*scale)
+  }
+  if(swift) c.translate(0,4*scale)
   c.scale(u.side?-scale:scale,scale)
   c.lineJoin="round"
   c.lineCap="round"
@@ -13,7 +19,7 @@ export function drawChampion(c,u,x,y,scale=1) {
   const light=u.side?"#ff7658":"#57dafa"
   const mid=u.side?"#c83c3e":"#1961ae"
   const deep=u.side?"#702637":"#203766"
-  const cloth=mage?"#6546af":ranger?"#16788c":mid
+  const cloth=shaman?"#973b78":boss?"#691941":swift?"#37419c":mage?"#6546af":ranger?"#16788c":mid
   const rim="#202033"
   const steel="#dce8ed"
   const shade="#7393ad"
@@ -22,6 +28,13 @@ export function drawChampion(c,u,x,y,scale=1) {
   const rod=(a,b,d,e,color,w)=>{
     line(c,ink,w+3,a,b,d,e)
     line(c,color,w,a,b,d,e)
+  }
+  if(boss) {
+    oval(c,0,-3,29,28,null,u.enraged?"#ff5726":gold,2)
+    for(const sign of [-1,1]) {
+      F(mid,sign*6,0,sign*22,-13,sign*30,-9,sign*28,17,sign*16,8,sign*10,14)
+      line(c,gold,2,sign*11,1,sign*22,-8,sign*27,-6)
+    }
   }
   if(healer) {
     oval(c,0,-21,17,7,null,ink,6)
@@ -41,7 +54,18 @@ export function drawChampion(c,u,x,y,scale=1) {
     F(shade,-21,4,-19,-5,-8,-8,-5,3,-12,9)
     line(c,steel,3,-18,-3,-11,-5)
   }
-  if(ranger) {
+  if(swift) {
+    for(const sign of [-1,1]) {
+      F(steel,sign*15,9,sign*25,-8,sign*31,-10,sign*27,1,sign*19,12)
+      rod(sign*13,6,sign*23,12,gold,2)
+    }
+  } else if(shaman) {
+    rod(18,19,21,-16,"#ebb97a",3)
+    oval(c,22,-16,8,8,deep,gold)
+    gem(22,-16,6,"#ff83dd")
+    line(c,gold,2,17,-24,15,-29)
+    line(c,gold,2,27,-24,30,-29)
+  } else if(ranger) {
     rod(20,-22,20,21,ivory,1)
     const bow=[20,-24,28,-14,30,-2,28,10,20,21]
     line(c,ink,6,...bow)
@@ -73,7 +97,22 @@ export function drawChampion(c,u,x,y,scale=1) {
   F(rim,-9,-13,14,-15,13,-4,4,1,-7,-3)
   line(c,u.side?"#ffab4c":"#baffff",3,-3,-9,0,-8)
   line(c,ivory,3,9,-9,11,-10)
-  if(ranger || healer || sling) {
+  if(swift) {
+    F(cloth,-20,-7,-24,-21,-13,-17,-7,-26,7,-21,15,-15,5,-16,-10,-10,-10,-5)
+    line(c,light,3,-18,-14,-6,-18,9,-16)
+    line(c,mid,5,-5,-4,10,-3)
+  } else if(boss) {
+    F(u.enraged?"#ff752d":gold,-15,-12,-20,-28,-8,-21,0,-35,8,-21,18,-29,14,-12)
+    line(c,ivory,2,-12,-15,12,-15)
+    gem(0,-21,6,mid)
+  } else if(shaman) {
+    F(cloth,-15,-5,-13,-16,0,-23,14,-18,15,-12,6,-15,-8,-12)
+    for(const sign of [-1,1]) {
+      rod(sign*9,-16,sign*14,-30,ivory,2)
+      rod(sign*11,-21,sign*20,-23,ivory,2)
+    }
+    gem(2,-18,5,"#ff9eca")
+  } else if(ranger || healer || sling) {
     F(healer?ivory:cloth,-17,-6,-14,-19,-5,-26,7,-25,16,-15,5,-17,-9,-12,-10,-3)
     line(c,light,3,-14,-14,-5,-22,4,-22)
     if(ranger) F(gold,-10,-21,-24,-27,-20,-18,-10,-16)

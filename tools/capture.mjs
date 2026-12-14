@@ -3,7 +3,7 @@ import {existsSync,mkdirSync,mkdtempSync,writeFileSync,readFileSync} from "node:
 import {resolve,join} from "node:path"
 import {setTimeout as sleep} from "node:timers/promises"
 import assert from "node:assert/strict"
-import {beginChapter,currentUnit} from "../game/src/rules/campaign.js"
+import {beginChapter,currentUnit,continueCampaign,chapters} from "../game/src/rules/campaign.js"
 import {resolveTurn} from "../game/src/rules/combatResolver.js"
 import {planIntent} from "../game/src/rules/enemyAi.js"
 import {X,Y} from "../game/src/ui/ink.js"
@@ -51,10 +51,17 @@ async function click(x,y) {
     await send("Input.dispatchMouseEvent",{type,x,y,button:"left",clickCount:1})
   }
 }
-async function play() {
-  await navigate("?seed=1")
-  let s=beginChapter()
-  const state=()=>read("JSON.parse(document.querySelector('canvas').dataset.state)")
+const state=()=>read("JSON.parse(document.querySelector('canvas').dataset.state)")
+async function key(key) {
+  await send("Input.dispatchKeyEvent",{type:"keyDown",key})
+  await send("Input.dispatchKeyEvent",{type:"keyUp",key})
+}
+async function reviewScreen(name) {
+  const {data}=await send("Page.captureScreenshot",{format:"jpeg",quality:85})
+  writeFileSync(".tmp/"+name+".jpg",Buffer.from(data,"base64"))
+}
+async function playChapter(s) {
+  await until(async()=> (await state()).level===s.level)
   while(!s.result) {
     const u=currentUnit(s)
     const a=planIntent(s)
@@ -69,7 +76,69 @@ async function play() {
   }
   await until(async()=> (await state()).result===s.result)
   assert.equal(s.result,"win")
-  console.log("Chrome click playthrough won",s.round,"rounds",s.steps,"actions")
+  console.log("Chrome chapter",s.level+1,"won",s.round,"rounds",s.steps,"actions")
+  return s
+}
+async function play() {
+  await navigate("?seed=1")
+  await key("h")
+  assert((await state()).help)
+  await reviewScreen("manual")
+  await key("ArrowRight")
+  assert.equal((await state()).page,1)
+  await reviewScreen("squad")
+  await click(1010,665)
+  assert.equal((await state()).page,2)
+  await reviewScreen("host")
+  await key("Escape")
+  await key("l")
+  assert((await state()).history)
+  await key("l")
+  await key("Tab")
+  assert((await state()).inspect)
+  await key("Escape")
+  assert(!(await state()).inspect)
+  await click(596,40)
+  assert((await state()).inspect)
+  await key("Escape")
+  await key("m")
+  assert((await state()).muted)
+  await key("m")
+  await key("ArrowRight")
+  await key("f")
+  assert((await state()).moved)
+  await key("z")
+  assert(!(await state()).moved)
+  await click(X(40),Y(40))
+  assert((await state()).moved)
+  await send("Input.dispatchMouseEvent",{type:"mousePressed",button:"right",x:X(40),y:Y(40),clickCount:1})
+  await send("Input.dispatchMouseEvent",{type:"mouseReleased",button:"right",x:X(40),y:Y(40),clickCount:1})
+  assert(!(await state()).moved)
+  console.log("Keyboard, panels, sound toggle, undo passed")
+  let s=beginChapter()
+  for(const map of chapters) {
+    s=await playChapter(s)
+    s=continueCampaign(s)
+    await click(630,596)
+  }
+  const fresh=await state()
+  assert(fresh.level===0 && fresh.steps===0 && fresh.ready)
+  console.log("Campaign and replay passed")
+  while(!(await state()).result) {
+    const turn=await state()
+    if(turn.ready) await key(" ")
+    else await until(async()=>{
+      const current=await state()
+      return current.ready || current.result
+    })
+    assert((await state()).steps<=240)
+  }
+  assert.equal((await state()).result,"loss")
+  await reviewScreen("defeat")
+  await key("Enter")
+  assert.equal((await state()).steps,0)
+  assert.equal((await state()).result,null)
+  console.log("Defeat and retry passed")
 }
 try {
   const portFile=join(profile,"DevToolsActivePort")
@@ -77,6 +146,10 @@ try {
   const port=Number(readFileSync(portFile,"utf8").split("\n")[0])
   const tabs=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json()
   socket=new WebSocket(tabs.find(t=>t.type==="page").webSocketDebuggerUrl)
+  socket.onclose=()=>{
+    for(const request of waiting.values()) request.no(Error("Chrome session disconnected"))
+    waiting.clear()
+  }
   socket.onmessage=e=>{
     const {id,result,error,method,params}=JSON.parse(e.data)
     if(id) {
@@ -95,6 +168,10 @@ try {
   mkdirSync("screenshots",{recursive:true})
   for(const [i,name] of ["battle","combo","duel","victory"].entries()) {
     await navigate("?shot="+name+"&seed=1")
+    if(name==="victory") {
+      assert.equal((await state()).level,2)
+      assert.equal((await state()).result,"win")
+    }
     for(let quality=88;quality>=60;quality-=2) {
       const jpg=Buffer.from((await send("Page.captureScreenshot",{format:"jpeg",quality})).data,"base64")
       if(jpg.length>230000) {
