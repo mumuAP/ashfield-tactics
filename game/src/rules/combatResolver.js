@@ -54,7 +54,11 @@ function strike(state, attacker, intended, ability) {
   const amount = estimate.min + roll(state, 3) - 1
   wound(state, recipient, amount, guard ? "Intercept" : ability.name)
   if (guard || !recipient.hp) return
-  if (ability.effect === "pin") recipient.pin = true
+  if (ability.effect === "pin") {
+    recipient.pin = true
+    state.log.unshift(recipient.type + " pinned at " + coordinate(recipient.p))
+    state.events.push({p:recipient.p,text:"Pinned · Move 0"})
+  }
   if (ability.effect === "push") {
     const start = recipient.p
     knockBack(state, attacker, recipient)
@@ -64,10 +68,13 @@ function strike(state, attacker, intended, ability) {
 
 function cast(s,u,p,skill) {
   if(u.p!==p) u.face=direction(u.p,p)
-  if(skill.effect==="dash") {
-    u.p=p
-    s.log.unshift("Kestrel · Dash")
-    if(entryDamage(s,p)) wound(s,u,entryDamage(s,p),"Burn")
+  if (skill.effect === "dash") {
+    const origin = coordinate(u.p)
+    u.p = p
+    s.log.unshift(u.type + " dashed · " + origin + " → " + coordinate(p))
+    const loss = entryDamage(s,p)
+    if (loss) wound(s,u,loss,"Burn")
+    else s.events.push({p,text:"Dash · " + coordinate(p)})
     return
   }
   if (skill.aim === "self" || skill.aim === "friend") {
@@ -96,10 +103,23 @@ function cast(s,u,p,skill) {
     s.log.unshift(ally.type + " · " + text)
     return
   }
-  for(const q of footprint(s,u.p,p,skill)) {
-    if(skill.aim==="ground" && s.land[q]===".") s.fire[q]=3
-    const t=occupy(s,q)
-    if(t) strike(s,u,t,skill)
+  const ignited = []
+  let targets = 0
+  for (const tile of footprint(s,u.p,p,skill)) {
+    if (skill.aim === "ground" && s.land[tile] === ".") {
+      s.fire[tile] = 3
+      ignited.push(coordinate(tile))
+    }
+    const unit = occupy(s,tile)
+    if (unit) {
+      strike(s,u,unit,skill)
+      targets++
+    }
+  }
+  if (skill.aim === "ground") {
+    const report = ignited.length ? "Fire · " + ignited.join(" ") : "No grass ignited"
+    if (ignited.length || !targets) s.log.unshift(report)
+    if (!targets) s.events.push({p,text:report})
   }
 }
 

@@ -10,7 +10,10 @@ import {battleSummary} from "../game/src/ui/screens.js"
 import {inspectAction} from "../game/src/ui/boardRenderer.js"
 import {orderDetails} from "../game/src/ui/hud.js"
 import {movementPaths,entryDamage} from "../game/src/rules/pathfinding.js"
-import {spreadFire} from "../game/src/rules/statusEffects.js"
+import {fireFront,spreadFire,wound} from "../game/src/rules/statusEffects.js"
+import {previewAnchor,threatCaption} from "../game/src/ui/intentOverlay.js"
+import {walkFrame,placeReceipt,beginWalk,impact,launchTrail} from "../game/src/ui/battleMotion.js"
+import {X,Y} from "../game/src/ui/ink.js"
 import {replayBattle} from "../game/src/ui/shotScenes.js"
 
 function checkGeometry() {
@@ -154,45 +157,118 @@ function checkForecastPanel() {
 }
 
 function checkBattleCombos() {
-  const s = beginChapter()
-  const u = currentUnit(s)
-  const battle = replayBattle("battle",1).s
-  const scene=replayBattle("combo",1)
-  const turn=scene.s
-  const option=attacksAfterMove(turn,42,1)[0]
+  const {s:turn} = replayBattle("combo",1)
+  const kestrel = currentUnit(turn)
+  const option = attacksAfterMove(turn,42,1)[0]
   assert.equal(option.min,10)
   assert(option.mods.includes("Ambush ×2"))
-  const unpinned={...option.target,pin:false}
-  const k=currentUnit(turn)
-  assert.equal(damagePreview(turn,{...k,p:42},unpinned,k.skills[1]).min,5)
-  const rushed=resolveTurn(turn,{to:k.p,slot:2,target:17})
-  assert.equal(rushed.units[k.id].p,17)
-  const pinned=structuredClone(turn)
-  currentUnit(pinned).pin=true
-  assert.equal(resolveTurn(pinned,{to:k.p,slot:2,target:17}),null)
-  const front=damagePreview(s,u,s.units[6],u.skills[0])
-  const back=damagePreview(s,u,{...s.units[6],face:1},u.skills[0])
-  assert.equal(back.min-front.min,3)
-  const side=damagePreview(s,u,{...s.units[6],face:12},u.skills[0])
-  assert.equal(side.min-front.min,2)
-  const f=structuredClone(battle)
-  const fireball=currentUnit(f).skills[1]
-  const area=forecastArea(f,currentUnit(f),63,fireball)
-  assert(area.friendly)
-  assert.equal(footprint(f,62,63,currentUnit(f).skills[2]).length,2)
-  const burning=resolveTurn(f,{to:62,slot:1,target:51})
+  const unpinned = {...option.target,pin:false}
+  const adjacentKestrel = {...kestrel,p:42}
+  const strike = kestrel.skills[1]
+  assert.equal(damagePreview(turn,adjacentKestrel,unpinned,strike).min,5)
+  const dashed = resolveTurn(turn,{to:kestrel.p,slot:2,target:17})
+  assert.equal(dashed.units[kestrel.id].p,17)
+  assert.match(dashed.events[0].text,/Dash/)
+  const pinned = structuredClone(turn)
+  currentUnit(pinned).pin = true
+  assert.equal(resolveTurn(pinned,{to:kestrel.p,slot:2,target:17}),null)
+  assert.match(targetProblem(pinned,currentUnit(pinned),17,kestrel.skills[2]),/Pinned/)
+  const danger = structuredClone(turn)
+  danger.fire[17] = 1
+  currentUnit(danger).hp = 2
+  const ui = {slot:2,cursor:17}
+  const dash = inspectAction(danger,ui)
+  assert(dash.lethal)
+  assert.match(orderDetails(danger,ui,dash)[0],/KO Kestrel/)
+  const fallen = resolveTurn(danger,{to:kestrel.p,slot:2,target:17})
+  assert.equal(fallen.units[kestrel.id].hp,0)
+  assert.equal(fallen.events[0].loss,2)
+  assert.match(fallen.events[0].text,/KO/)
+
+  const state = beginChapter()
+  const archer = currentUnit(state)
+  for (const [face,min,hit] of [[-1,6,90],[12,8,95],[-12,8,95],[1,9,95]]) {
+    const victim = {...state.units[6],face}
+    const shot = damagePreview(state,archer,victim,archer.skills[0])
+    assert.equal(shot.min,min)
+    assert.equal(shot.hit,hit)
+    assert.deepEqual(shot.rolls,[min,min+1,min+2])
+  }
+}
+
+function checkFireAndProtection() {
+  const {s:state} = replayBattle("battle",1)
+  const caster = currentUnit(state)
+  const [,cross,strip] = caster.skills
+  assert(forecastArea(state,caster,63,cross).friendly)
+  assert.equal(footprint(state,62,63,strip).length,2)
+  const burning = resolveTurn(state,{to:62,slot:1,target:51})
   assert(burning.fire[50])
-  burning.fire[62]=2
-  burning.fire[66]=3
-  const hp=burning.units[2].hp
-  const wet=burning.units[5].hp
+  burning.fire[62] = 2
+  burning.fire[66] = 3
+  const hp = burning.units[2].hp
+  const wet = burning.units[5].hp
+  const before = structuredClone(burning)
+  const front = fireFront(burning)
+  assert.deepEqual(burning,before)
+  assert(!front.burning.includes(66))
   spreadFire(burning)
+  assert.deepEqual(front.next,burning.fire)
   assert.equal(burning.units[2].hp,hp-3)
-  assert(!burning.fire[66])
   assert.equal(burning.units[5].hp,wet)
+  assert(!burning.fire[66])
   spreadFire(burning)
   spreadFire(burning)
   assert.deepEqual(burning.fire,{})
+
+  const overlap = beginChapter()
+  overlap.fire = {39:2,41:3}
+  overlap.units[5].p = 40
+  spreadFire(overlap)
+  assert.equal(overlap.fire[40],2,"Stronger neighboring flame wins")
+  assert.equal(overlap.units[5].hp,16,"Fresh fire waits until the next round")
+  assert(!overlap.fire[28],"New fire cannot spread again immediately")
+  spreadFire(overlap)
+  assert.equal(overlap.units[5].hp,13)
+
+  // Two allies in a cross share one adjacent guard. Only the first hit redirects.
+  const shield = state.units[1]
+  shield.p = 51
+  shield.guard = true
+  state.units[0].p = 39
+  state.units[3].p = 50
+  const preview = forecastArea(state,caster,51,cross)
+  const protectedHits = preview.contacts.filter(hit => hit.target.id !== hit.recipient.id)
+  assert.equal(protectedHits.length,1)
+  assert.equal(protectedHits[0].recipient.id,shield.id)
+  assert(preview.losses.has(50))
+  assert(shield.guard,"Hover cannot spend a charge")
+  const actual = resolveTurn(state,{to:62,slot:1,target:51})
+  assert.equal(actual.totals.intercepts,1)
+  assert(!actual.units[shield.id].guard)
+}
+
+function checkPushOutcomes() {
+  const state = replayBattle("battle",1).s
+  const shield = state.units[1]
+  const victim = state.units[5]
+  victim.p = 65
+  victim.hp = 6
+  const bash = () => predictStrike(state,shield,victim,shield.skills[1])
+  const conditional = bash()
+  assert.deepEqual(conditional.rolls,[11,6,7])
+  assert.deepEqual([conditional.min,conditional.max],[6,11])
+  assert.equal(conditional.ko,conditional.hit)
+  assert(conditional.effects.includes("Push if alive"))
+  victim.hp = 5
+  assert.equal(bash().landing,null)
+  assert(!bash().mods.includes("Water +6"))
+  victim.hp = 16
+  state.units[6].p = 66
+  assert(bash().effects.includes("Push blocked"))
+  state.units[6].guard = true
+  assert.equal(bash().recipient.id,6)
+  assert.equal(bash().landing,null)
 }
 
 function checkSupportAndMisses() {
@@ -234,30 +310,115 @@ function checkSupportAndMisses() {
   assert.equal(missed.totals.hits,0)
 }
 
+function checkHostileProjection() {
+  const state = beginChapter()
+  state.queue = [3]
+  state.units[5].hp = 3
+  state.fire[65] = 2
+  const before = structuredClone(state)
+  const plan = nextThreat(state)
+  assert.equal(plan.round,2)
+  assert.equal(plan.foe.id,6,"Skip an attacker that burns out before acting")
+  assert.match(threatCaption(state),/^T2 /)
+  assert.deepEqual(state,before)
+  let after = state
+  while (!currentUnit(after).side) after = resolveTurn(after,{to:currentUnit(after).p,slot:3})
+  assert.deepEqual(nextThreat(after),plan)
+  for (const unit of state.units) if (unit.side && unit.id !== 5) unit.hp = 0
+  assert.equal(nextThreat(state),null)
+  assert.equal(resolveTurn(state,{to:25,slot:3}).result,"win")
+
+  const guarded = beginChapter()
+  guarded.units[1].p = 51
+  guarded.units[1].guard = true
+  guarded.units[5].p = 40
+  guarded.units[5].pin = true
+  guarded.queue = [5,1,0]
+  const redirect = nextThreat(guarded)
+  assert.equal(redirect.target,39)
+  assert.equal(redirect.hit.recipient.id,1)
+  assert.match(threatCaption(guarded),/Warden/)
+  guarded.queue = [0,1,5]
+  assert.equal(nextThreat(guarded).hit.recipient.id,0,"Guard expires on Warden initiative")
+  assert(guarded.units[1].guard)
+}
+
+function checkPresentation() {
+  const scene = replayBattle("battle",1)
+  for (const tile of tiles) {
+    const anchor = previewAnchor(scene.s,tile)
+    if (!anchor) continue
+    assert(anchor.x >= 160 && anchor.x <= 784)
+    assert(anchor.y >= 150 && anchor.y <= 704)
+    for (const unit of scene.s.units) {
+      assert(Math.abs(X(unit.p)-anchor.x) >= 180 || Math.abs(Y(unit.p)-anchor.y) >= 64)
+    }
+  }
+  assert(previewAnchor(scene.s,scene.cursor))
+  assert.equal(previewAnchor(scene.s,scene.cursor,tiles),null)
+  const placed = []
+  for (const p of [0,0,1,1,11,11,95,95,94,94]) {
+    const spot = placeReceipt({p},placed,260)
+    assert(spot && spot.y >= 148 && spot.y <= 712)
+    assert(spot.x-130 >= 16 && spot.x+130 <= 928)
+    assert(placed.every(other => Math.abs(other.y-spot.y) >= 31 || Math.abs(other.x-spot.x) >= 263))
+    placed.push(spot)
+  }
+  const path = [39,40,41]
+  const motion = {path,id:0,start:100,duration:200}
+  assert.equal(walkFrame(motion,1,150),null)
+  for (const [stamp,p] of [[0,39],[100,39],[200,40],[300,41],[500,41]]) {
+    assert.deepEqual(walkFrame(motion,0,stamp),{x:X(p),y:Y(p)})
+  }
+  const ui = {effects:[],reduced:true}
+  const played = []
+  assert.equal(beginWalk(ui,0,path),0)
+  launchTrail(ui,scene.s.units[2],66,0)
+  impact(ui,scene.s,{play:cue => played.push(cue)})
+  assert(!ui.walk && !ui.trail && !ui.shake)
+  assert.equal(ui.effects.length,scene.s.events.length)
+  assert.deepEqual(played,["hit"])
+}
+
 function checkFinale() {
-  const keep=beginChapter(1,2)
-  const boss=keep.units[5]
-  boss.hp=23
-  boss.p=30
-  keep.units[6].p=32
-  const angry=resolveTurn(keep,{to:26,slot:2,target:30})
-  assert(angry.units[5].enraged)
-  assert.equal(angry.units[5].skills[0].max,4)
-  assert(angry.units[5].skills[0].power>boss.skills[0].power)
-  boss.hp=1
-  const won=resolveTurn(keep,{to:26,slot:2,target:30})
+  const keep = beginChapter(1,2)
+  const boss = keep.units[5]
+  boss.hp = 23
+  boss.p = 30
+  keep.units[6].p = 32
+  const shot = {to:26,slot:2,target:30}
+  const angry = resolveTurn(keep,shot)
+  const regent = angry.units[5]
+  assert(regent.enraged)
+  assert.equal(regent.skills[0].max,4)
+  assert.equal(regent.skills[0].power,boss.skills[0].power+3)
+  wound(angry,regent,1,"Burn")
+  assert.equal(regent.move,boss.move+1,"Phase change cannot stack")
+  assert.equal(angry.events.filter(e => e.text.includes("Phase II")).length,1)
+  boss.hp = 1
+  const won = resolveTurn(keep,shot)
   assert.equal(won.result,"win")
-  assert(won.units.some(t=>t.hp && t.side))
-  const end=replayBattle("victory",1).s
+  assert.equal(won.events[0].loss,1)
+  assert(!won.units[5].enraged)
+  assert(won.units.some(t => t.hp && t.side))
+  assert.equal(planIntent(won),null)
+  assert.equal(movementPaths(won,won.units[0]).size,0)
+  assert.deepEqual(replayBattle("duel",1),replayBattle("boss",1))
+  const end = replayBattle("victory",1).s
   assert.equal(end.result,"win")
   assert.equal(end.record.length,2)
   assert.deepEqual(continueCampaign(end),beginChapter(1))
-  const last=beginChapter(1,2,end.record)
-  last.round=24
-  last.queue=[0]
-  const timeout=resolveTurn(last,{to:26,slot:3})
+  const last = beginChapter(1,2,end.record)
+  last.round = 24
+  last.queue = [0]
+  const timeout = resolveTurn(last,{to:26,slot:3})
   assert.equal(timeout.result,"loss")
+  assert.match(battleSummary(timeout).message,/Nightfall/)
   assert.deepEqual(continueCampaign(timeout),beginChapter(1,2,end.record))
+  last.units[5].hp = 3
+  last.fire[last.units[5].p] = 1
+  const victory = resolveTurn(last,{to:26,slot:3})
+  assert.equal(victory.result,"win","Final fire tick precedes nightfall")
 }
 checkGeometry()
 checkTransactionBoundary()
@@ -265,9 +426,13 @@ checkCoverage()
 checkHazards()
 checkForecastPanel()
 checkBattleCombos()
+checkFireAndProtection()
+checkPushOutcomes()
+checkHostileProjection()
+checkPresentation()
 checkSupportAndMisses()
 checkFinale()
-console.log("Terrain, range, combos, guard, miss, boss, retry and campaign passed")
+console.log("Terrain, ranges, combos, guard, fire, forecasts, labels, motion, misses, boss and retry passed")
 
 function assertBoard(state) {
   const live = state.units.filter(unit => unit.hp)

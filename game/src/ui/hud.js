@@ -132,7 +132,7 @@ function unitCard(c,state,unit) {
 function enemyOrders(c,s) {
   const plan=readThreat(s)
   const {foe,target,path}=plan
-  const skill=foe.skills[0]
+  const skill=plan.skill ?? foe.skills[0]
   box(c,959,236,290,247,"#302330","#8a4250",6)
   label(c,"HOSTILE ACTION",1104,266,17,red,"center")
   drawSkillMark(c,skill,1104,308,gold)
@@ -150,9 +150,12 @@ function damageText(hit) {
 export function orderDetails(state, ui, action) {
   const {u, t, p, skill, route, forecast, contacts, allies, ignite} = action
   const [ground, property] = terrain[state.land[p]]
-  const terrainLine = state.fire[p] ? "Fire −3 HP · " + state.fire[p] + " turns" : property
+  const ticks = state.fire[p]
+  const spreading = action.spread[p] && !ticks
+  const terrainLine = ticks ? "Fire −3 HP · " + ticks + (ticks === 1 ? " turn" : " turns")
+    : spreading ? "Ignites next round" : property
   const danger = action.exposed.length
-  const risk = danger ? danger + " foes in reach" : "Outside hostile reach"
+  const risk = danger ? danger + (danger === 1 ? " possible attacker" : " possible attackers") : "Outside hostile reach"
   if (u.side) return [skill.name, skill.info]
   if (ui.warning) return ["Check your order", ui.warning]
   if (route) {
@@ -160,11 +163,14 @@ export function orderDetails(state, ui, action) {
     const cost = route.loss ? price + "   −" + route.loss + " HP" : price
     const best = action.options[0]
     const follow = best ? best.target.type + "   " + damageText(best) : terrainLine
-    return [cost, ui.danger ? risk : follow]
+    const warning = ticks ? " · End −3 HP" : spreading ? " · Ignites" : ""
+    return [cost, ui.danger ? risk + warning : follow]
   }
-  if (action.friendly) {
-    const names = allies.map(unit => unit.type).join(", ")
-    return ["Friendly fire · " + names, ui.armed ? "Repeat to commit · Esc cancels" : "Allies inside the blast"]
+  if (action.friendly || action.lethal) {
+    const atRisk = allies.map(unit => unit.type).join(", ")
+    const warning = action.lethal ? "Dash will KO " + u.type : "Friendly fire · " + atRisk
+    const cost = action.lethal ? "Landing costs " + action.hazard + " HP" : "Allies inside the blast"
+    return [warning, ui.armed ? "Repeat to commit · Esc cancels" : cost]
   }
   if (forecast) {
     const effects = forecast.effects.join(" · ")
@@ -181,15 +187,16 @@ export function orderDetails(state, ui, action) {
         return ["Intercept one hit", protectedUnits.map(v => v.type).join(", ") || "No adjacent allies"]
       }
       case "haste": return ["+2 movement", [t.pin && "Remove pin", state.fire[p] && "Douse tile"].filter(Boolean).join(" · ") || "Until next action"]
-      case "dash": return ["Dash · ends turn", action.hazard ? "Landing costs 3 HP" : "Clear landing"]
+      case "dash": return ["Dash · ends turn", action.hazard ? "Landing costs 3 HP" : spreading ? terrainLine : "Clear landing"]
       default: return [contacts.length + " targets", ignite.length + " grass tiles ignite"]
     }
   }
   if (t === u) {
     const hint = ui.moved ? "Z undoes movement" : "N finds a target"
+    if (ui.danger) return [risk, terrainLine]
     return [u.pin ? "Pinned · act in place" : ground + " · " + terrainLine, hint]
   }
-  if (ui.danger) return [risk, action.exposed.map(v => v.type).join(" · ") || terrainLine]
+  if (ui.danger) return [risk, ticks || spreading ? terrainLine : action.exposed.map(v => v.type).join(" · ") || terrainLine]
   return [t ? conditions(t) : terrainLine, action.issue]
 }
 
@@ -230,10 +237,10 @@ function commands(c,state,ui,a) {
     if (u.side) enemyOrders(c,state)
     else {
       skillButtons(c,state,ui,u)
-      const tip = ui.danger ? "Red numbers count possible foes" : skill.info
+      const tip = ui.danger ? "Count = foes · Ring = fire spread" : skill.info
       label(c,tip,1104,483,18,gold,"center",500,292)
     }
-    const alert = a.friendly || ui.warning
+    const alert = a.friendly || a.lethal || ui.warning
     const [summary, note] = orderDetails(state,ui,a)
     const name = t ? t.type+"  ·  "+t.hp+" HP" : terrain[state.land[p]][0]
     box(c,959,505,290,102,ink,alert ? red : "#476575",7)

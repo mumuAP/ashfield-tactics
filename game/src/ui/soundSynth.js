@@ -1,37 +1,62 @@
+const cues = {
+  step:[185,247], pick:[523], hit:[146,73], miss:[270,225],
+  restore:[392,523,659], victory:[392,494,587,784], loss:[294,247,196,147]
+}
+
 export function createChimes() {
-  let audio
-  let muted=false
+  let context
+  let muted = false
+  const voices = new Set()
+
   function unlock() {
-    if(muted || !window.AudioContext) return
+    if (muted || !window.AudioContext) return
     try {
-      audio??=new AudioContext()
-      if(audio.state==="suspended") audio.resume().catch(()=>{})
-    } catch { muted=true }
+      context ??= new AudioContext()
+      if (context.state === "suspended") context.resume().catch(() => {})
+    } catch {
+      // A blocked audio device must not prevent a keyboard or pointer order.
+      context = null
+    }
   }
+
+  function note(at,pitch,impact) {
+    const tone = context.createOscillator()
+    const envelope = context.createGain()
+    tone.type = impact ? "triangle" : "sine"
+    tone.frequency.setValueAtTime(pitch,at)
+    tone.frequency.exponentialRampToValueAtTime(pitch*(impact ? 0.3 : 1.01),at+0.16)
+    envelope.gain.setValueAtTime(0.0001,at)
+    envelope.gain.exponentialRampToValueAtTime(0.075,at+0.009)
+    envelope.gain.exponentialRampToValueAtTime(0.0001,at+0.19)
+    tone.connect(envelope).connect(context.destination)
+    voices.add(tone)
+    tone.onended = () => {
+      voices.delete(tone)
+      tone.disconnect()
+      envelope.disconnect()
+    }
+    tone.start(at)
+    tone.stop(at+0.21)
+  }
+
   function play(cue) {
-    if(!audio || muted) return
-    const notes={
-      step:[185,247],pick:[523],hit:[146,73],miss:[270,225],
-      restore:[392,523,659],victory:[392,494,587,784],loss:[294,247,196,147]
-    }[cue]
-    notes.forEach((pitch,i)=>{
-      const at=audio.currentTime+i*(notes.length>2?0.115:0.055)
-      const source=audio.createOscillator()
-      source.type=cue==="hit"?"triangle":"sine"
-      source.frequency.setValueAtTime(pitch,at)
-      source.frequency.exponentialRampToValueAtTime(pitch*(cue==="hit"?0.3:1.01),at+0.16)
-      const gain=audio.createGain()
-      gain.gain.setValueAtTime(0.0001,at)
-      gain.gain.exponentialRampToValueAtTime(0.075,at+0.009)
-      gain.gain.exponentialRampToValueAtTime(0.0001,at+0.19)
-      source.connect(gain).connect(audio.destination)
-      source.start(at)
-      source.stop(at+0.21)
-    })
+    const notes = cues[cue]
+    if (muted || !context || context.state === "closed" || !notes) return
+    const beat = notes.length > 2 ? 0.115 : 0.055
+    const start = context.currentTime
+    notes.forEach((pitch,i) => note(start+i*beat,pitch,cue === "hit"))
   }
-  return {unlock,play,toggle(){
-    muted=!muted
-    if(!muted) {unlock();play("pick")}
+
+  function toggle() {
+    muted = !muted
+    if (muted) {
+      // Stop queued notes as well, even halfway through a victory fanfare.
+      for (const tone of voices) tone.stop()
+    } else {
+      unlock()
+      play("pick")
+    }
     return muted
-  }}
+  }
+  return {unlock,play,toggle}
 }

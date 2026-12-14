@@ -1,10 +1,11 @@
 import {currentUnit,continueCampaign,turnOrder} from "../rules/campaign.js"
 import {planMove,resolveTurn} from "../rules/combatResolver.js"
-import {readThreat} from "./intentOverlay.js"
+import {readThreat,threatCaption} from "./intentOverlay.js"
 import {beginWalk,impact,shakeBoard,floatEvents,launchTrail} from "./battleMotion.js"
 import {createChimes} from "./soundSynth.js"
-import {adjacent, tiles, turnRight, coordinate, facingName} from "../rules/grid.js"
-import {canTarget} from "../rules/hitChance.js"
+import {adjacent, tiles, turnRight, coordinate, facingName,terrain} from "../rules/grid.js"
+import {canTarget,reach} from "../rules/hitChance.js"
+import {moveAllowance} from "../rules/pathfinding.js"
 import {inspectAction,renderBoard} from "./boardRenderer.js"
 import {drawHud, orderDetails} from "./hud.js"
 import {drawCurtain, spokenManual, battleSummary} from "./screens.js"
@@ -15,21 +16,28 @@ const hotkeys = new Set(["h","l","m","z","t","r","f","n","Tab","Escape","Enter",
 
 function announce(state, ui, action) {
   if (ui.help) return spokenManual(ui.page)
-  if (ui.history) return state.log.slice(ui.page*10,ui.page*10+10).join(". ")
+  if (ui.history) {
+    const entries = state.log.slice(ui.page*10,ui.page*10+10)
+    return ["Battle log, page " + (ui.page+1),...entries,"Escape to return"].join(". ")
+  }
   if (state.result) {
     const report = battleSummary(state)
-    return [report.title,report.message,...report.stats,"Enter. "+report.button].join(". ")
+    const ranks = report.rows.map(row => row.title + " rank " + row.grade)
+    return [report.title,report.message,report.outcome,...ranks,...report.stats,"Enter. "+report.button].join(". ")
   }
   if (ui.inspect) {
     const unit = ui.inspect
-    return [unit.type,coordinate(unit.p),unit.hp+" health",facingName(unit.face),
-      unit.skills.map(k => k.name).join(", "),"Escape to return"].join(". ")
+    const conditions = [unit.pin && "Pinned",unit.guard && "Guarding",unit.haste && "Haste"]
+    const skills = unit.skills.map(k => k.name + " range " + k.min + " to " + reach(state,unit,k))
+    return [unit.side ? "Enemy" : "Ally",unit.type,coordinate(unit.p),
+      unit.hp+" of "+unit.max+" health","Facing "+facingName(unit.face),
+      ...conditions,"Move "+moveAllowance(unit),...skills,"Escape to return"].filter(Boolean).join(". ")
   }
   const {u,p,t,skill} = action
   const lines = [
     "Turn " + state.round, u.type, u.hp+" HP", "Facing " + facingName(u.face),
-    skill.name, coordinate(p), t ? t.type+" "+t.hp+" HP" : "",
-    ...orderDetails(state,ui,action),state.log[0]
+    skill.name, coordinate(p), terrain[state.land[p]][0], t ? t.type+" "+t.hp+" HP" : "",
+    ...orderDetails(state,ui,action),ui.danger && "Danger on", "Next " + threatCaption(state), state.log[0]
   ]
   return lines.filter(Boolean).join(". ")
 }
@@ -38,12 +46,13 @@ export function startBattle(canvas,scene) {
   const c = canvas.getContext("2d")
   const reader = document.getElementById("orders")
   const audio = createChimes()
+  const motion = matchMedia("(prefers-reduced-motion: reduce)")
   const ui = {
     slot:scene.slot, cursor:scene.cursor,
     help:false, history:false, page:0, inspect:null,
     moved:false, rotated:false, danger:false, armed:false, warning:"",
     effects:[], walk:null, shake:-500, muted:false,
-    reduced:matchMedia("(prefers-reduced-motion: reduce)").matches
+    reduced:motion.matches
   }
   let base = scene.s
   let s = base
@@ -65,6 +74,8 @@ export function startBattle(canvas,scene) {
     if (reader.textContent !== message) reader.textContent = message
     const status = {
       steps:s.steps, result:s.result, level:s.level, turn:s.round, hp:s.units.map(unit => unit.hp),
+      positions:s.units.map(unit => unit.p), bearings:s.units.map(unit => unit.face),
+      pinned:s.units.filter(unit => unit.pin && unit.hp).map(unit => unit.id), fire:s.fire,
       inspect:Boolean(ui.inspect), ready:!s.result && !a.u.side,
       actor:a?.u.id, face:a?.u.face, cursor:ui.cursor, slot:ui.slot,
       moved:ui.moved, help:ui.help, page:ui.page, muted:ui.muted, history:ui.history,
@@ -78,11 +89,11 @@ export function startBattle(canvas,scene) {
     if(s.result || !currentUnit(s).side || ui.help || ui.history) return
     const plan=readThreat(s)
     timer=setTimeout(()=>{
-      const ms=ui.reduced ? 0 : beginWalk(ui,plan.foe.id,plan.path)
+      const ms=beginWalk(ui,plan.foe.id,plan.path)
       if(ms) audio.play("step")
       paint()
       timer=setTimeout(()=>{
-        if (!ui.reduced) launchTrail(ui,{...plan.foe,p:plan.to},plan.target,plan.slot)
+        launchTrail(ui,{...plan.foe,p:plan.to},plan.target,plan.slot)
         next(resolveTurn(s,plan))
       },ms+80)
     },570)
@@ -121,13 +132,13 @@ export function startBattle(canvas,scene) {
     const view = inspectAction(s,ui)
     const {u,p,route,valid,friendly} = view
     if (wait || valid) {
-      if (!wait && friendly && !ui.armed) {
+      if (!wait && (friendly || view.lethal) && !ui.armed) {
         ui.armed = true
         audio.play("pick")
         return paint()
       }
       const order = {to:u.p, slot:wait ? 3 : ui.slot, target:p, face:u.face}
-      if (!wait && !ui.reduced) launchTrail(ui,u,p,ui.slot)
+      if (!wait) launchTrail(ui,u,p,ui.slot)
       return next(resolveTurn(base,order))
     }
     if (!route) {
@@ -135,7 +146,7 @@ export function startBattle(canvas,scene) {
       return paint()
     }
     clearAim()
-    if (!ui.reduced) beginWalk(ui,u.id,route.path)
+    beginWalk(ui,u.id,route.path)
     audio.play("step")
     s = planMove(base,p,ui.rotated ? u.face : undefined).s
     ui.moved = true
@@ -150,9 +161,12 @@ export function startBattle(canvas,scene) {
       ui.warning = "No targets · try moving first"
       return
     }
-    const occupied = legal.filter(p => s.units.some(t => t.hp && t.p === p && t.side))
-    const choices = ability.aim === "ground" && occupied.length ? occupied : legal
-    ui.cursor = choices[(choices.indexOf(ui.cursor)+1) % choices.length]
+    if (ability.aim === "ground") {
+      // Prefer occupied enemy tiles, but still let the keyboard aim between two foes.
+      const enemy = new Set(s.units.filter(t => t.hp && t.side).map(t => t.p))
+      legal.sort((a,b) => Number(enemy.has(b))-Number(enemy.has(a)))
+    }
+    ui.cursor = legal[(legal.indexOf(ui.cursor)+1) % legal.length]
   }
 
   function inspectNext() {
@@ -220,6 +234,11 @@ export function startBattle(canvas,scene) {
     }
     paint()
   }
+  motion.addEventListener("change",event => {
+    ui.reduced = event.matches
+    if (ui.reduced) Object.assign(ui,{walk:null,trail:null,shake:-500})
+    paint()
+  })
   window.addEventListener("keydown",event => {
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey && event.key === "Tab") return
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
@@ -231,11 +250,15 @@ export function startBattle(canvas,scene) {
   canvas.oncontextmenu=e=>e.preventDefault()
   function point(event) {
     const click = event.type === "pointerdown"
+    if (!event.isPrimary || click && ![0,2].includes(event.button)) return
     const rect = canvas.getBoundingClientRect()
     const x = (event.clientX-rect.left)*canvas.width/rect.width
     const y = (event.clientY-rect.top)*canvas.height/rect.height
     const inside = (left,top,w,h) => x>=left && x<left+w && y>=top && y<top+h
-    if (click) audio.unlock()
+    if (click) {
+      audio.unlock()
+      canvas.focus({preventScroll:true})
+    }
     if (ui.help || ui.history) {
       if (!click) return
       if (inside(169,635,184,63)) return command("ArrowLeft")
@@ -245,6 +268,7 @@ export function startBattle(canvas,scene) {
     if (click && inside(1210,17,48,45)) return command("h")
     if (s.result) {
       if (click && inside(437,567,406,60)) command("Enter")
+      if (click && inside(506,633,268,46)) command("l")
       return
     }
     if (click && event.button === 2) return command("z")

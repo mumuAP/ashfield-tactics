@@ -1,5 +1,4 @@
 import {adjacent} from "./grid.js"
-import {occupy} from "./campaign.js"
 
 export function entryDamage(s,p) {
   if(s.land[p]==="~") return 6
@@ -7,32 +6,45 @@ export function entryDamage(s,p) {
   return 0
 }
 
-export function movementPaths(s,u) {
-  const limit=moveAllowance(u)
-  const origin={cost:0,path:[u.p],loss:0}
-  const open=[origin]
-  const paths=new Map([[u.p,origin]])
-  const visits=new Map([[u.p,[origin]]])
-  while(open.length) {
-    const route=open.shift()
-    const p=route.path.at(-1)
-    for(const q of adjacent(p)) {
-      if("#~".includes(s.land[q]) || occupy(s,q)) continue
-      const cost=route.cost+(s.land[q]==="M"?2:1)
-      const loss=route.loss+entryDamage(s,q)
-      const old=paths.get(q)
-      if(cost>limit || loss>=u.hp) continue
-      // A short dangerous route may reach a distant tile that a detour cannot.
-      const seen=visits.get(q) || []
-      if(seen.some(r=>r.loss<=loss && r.cost<=cost)) continue
-      const candidate={cost,path:[...route.path,q],loss}
-      seen.push(candidate)
-      visits.set(q,seen)
-      if(!old || old.loss>loss || old.loss===loss && old.cost>cost) paths.set(q,candidate)
-      open.push(candidate)
+function dominates(a,b) {
+  return a.loss <= b.loss && a.cost <= b.cost
+}
+
+export function movementPaths(state, actor) {
+  const destinations = new Map()
+  if (!actor?.hp || state.result) return destinations
+  const budget = moveAllowance(actor)
+  const start = {cost:0,path:[actor.p],loss:0}
+  destinations.set(actor.p,start)
+  if (!budget) return destinations
+
+  const blocked = new Set(state.units.filter(unit => unit.hp).map(unit => unit.p))
+  const pending = [start]
+  const alternatives = new Map([[actor.p,[start]]])
+  for (const route of pending) {
+    const tile = route.path.at(-1)
+    if (route.cost === budget || !alternatives.get(tile).includes(route)) continue
+    for (const dest of adjacent(tile)) {
+      const ground = state.land[dest]
+      if (ground === "#" || ground === "~" || blocked.has(dest)) continue
+      const cost = route.cost + (ground === "M" ? 2 : 1)
+      const loss = route.loss + entryDamage(state,dest)
+      if (cost > budget || loss >= actor.hp) continue
+      const frontier = alternatives.get(dest) ?? []
+      if (frontier.some(other => dominates(other,{loss,cost}))) continue
+      // The safest path to this tile may use too many points to reach the next tile.
+      const step = {cost,loss,path:[...route.path,dest]}
+      const survivors = frontier.filter(other => !dominates(step,other))
+      survivors.push(step)
+      alternatives.set(dest,survivors)
+      pending.push(step)
+      const best = destinations.get(dest)
+      if (!best || loss < best.loss || loss === best.loss && cost < best.cost) {
+        destinations.set(dest,step)
+      }
     }
   }
-  return paths
+  return destinations
 }
 
 export function moveAllowance(u) {

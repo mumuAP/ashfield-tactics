@@ -51,7 +51,7 @@ const lessons = [
     "Both add 5% hit. Attacks turn you toward the target."],
   ["Check the red route",
     "Dashes predict a move. An arrow predicts the attack.",
-    "T counts possible attackers, including other enemies."],
+    "T counts possible attackers. Gold rings mark fire spread."],
   ["Use the ground",
     "Forest cuts hit by 20%. Heights add 10% and 1 ranged tile.",
     "Mud costs 2. Walls stop shots. Push into water for 6."],
@@ -176,6 +176,10 @@ function laurel(c,x,y,sign) {
   c.restore()
 }
 
+function countLabel(count,singular,plural = singular+"s") {
+  return count + " " + (count === 1 ? singular : plural)
+}
+
 export function battleSummary(state) {
   const win = state.result === "win"
   const finale = win && state.level === chapters.length-1
@@ -194,10 +198,11 @@ export function battleSummary(state) {
     : state.defeatReason === "Nightfall" ? "Nightfall. Secure the objective by turn 24."
     : "The patrol fell. Check enemy reach with T before moving."
   const stats = [
-    "Hits "+counts.hits+"/"+counts.attempts, counts.flanks+" flanks",
-    counts.restored+" HP healed", counts.intercepts+" intercepted", counts.pushes+" pushes"
+    "Hits "+counts.hits+"/"+counts.attempts, countLabel(counts.flanks,"flank"),
+    counts.restored+" HP healed", counts.intercepts+" intercepted", countLabel(counts.pushes,"push","pushes")
   ]
-  return {title,button,message,rows,stats,kills,rounds,win,finale}
+  const outcome = countLabel(kills,"enemy","enemies")+" defeated    •    "+countLabel(rounds,"turn")
+  return {title,button,message,rows,stats,outcome,kills,rounds,win,finale}
 }
 
 function drawResults(c,state) {
@@ -222,12 +227,12 @@ function drawResults(c,state) {
     const y = start + 42*i
     box(c,302,y-18,676,37,ink,null,5)
     label(c,row.title,321,y,19,ivory)
-    label(c,row.kills+" kills",516,y,18,pale)
-    label(c,row.turns+" turns",613,y,18,pale)
+    label(c,countLabel(row.kills,"kill"),516,y,18,pale)
+    label(c,countLabel(row.turns,"turn"),613,y,18,pale)
     label(c,row.alive+" survived",723,y,18,pale)
     label(c,"Rank "+row.grade,957,y,19,tint,"right")
   })
-  label(c,report.kills+" enemies defeated    •    "+report.rounds+" turns",640,484,25,tint,"center")
+  label(c,report.outcome,640,484,25,tint,"center")
   label(c,report.stats.join("   ·   "),640,528,18,pale,"center",600,764)
   box(c,437,567,406,60,gold,ivory,6)
   label(c,report.button+"   [Enter]",640,597,22,ink,"center")

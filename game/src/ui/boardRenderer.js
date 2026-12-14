@@ -4,6 +4,7 @@ import {drawChampion} from "./unitSprites.js"
 import {tiles,adjacent} from "../rules/grid.js"
 import {currentUnit,occupy} from "../rules/campaign.js"
 import {movementPaths,entryDamage} from "../rules/pathfinding.js"
+import {fireFront} from "../rules/statusEffects.js"
 import {inRange,targetProblem,footprint} from "../rules/hitChance.js"
 import {plotThreat,showDanger,previewAnchor} from "./intentOverlay.js"
 import {walkFrame} from "./battleMotion.js"
@@ -29,24 +30,38 @@ export function inspectAction(state, ui) {
     ? forecastArea(state,actor,tile,ability)
     : {contacts:[], losses:new Map(), allies:[], ignite:[], friendly:false}
   const forecast = impact.contacts.find(hit => hit.tile === tile)
+  const spread = ui.danger ? fireFront(state).next : {}
+  const hazard = entryDamage(state,tile)
+  const lethal = valid && ability.effect === "dash" && hazard >= actor.hp
   return {
     ...impact, issue, valid, forecast, paths, route,
     p:tile, u:actor, t:target, skill:ability,
     landing:forecast?.landing,
-    hazard:entryDamage(state,tile),
+    hazard, spread, lethal,
     exposed:ui.danger ? threats(state).get(tile) ?? [] : [],
     area:valid ? footprint(state,actor.p,tile,ability) : [],
     options:route ? attacksAfterMove(state,tile,ui.slot) : []
   }
 }
 
-function showExposure(c,state) {
+function riskBadge(c,tile,count) {
+  const x = X(tile)-24, y = Y(tile)+13
+  box(c,x-10,y-10,20,19,"#822637","#ffbd98",4)
+  label(c,count,x,y,15,ivory,"center")
+}
+
+function showExposure(c,state,spread) {
   for (const [tile,sources] of threats(state)) {
     const x = X(tile), y = Y(tile)
     const count = sources.length
     box(c,x-36,y-36,72,72,count > 1 ? "#d32c3952" : "#ff70252a")
-    box(c,x-33,y+6,20,19,"#822637","#ffbd98",4)
-    label(c,count,x-23,y+15,15,ivory,"center")
+    if (!occupy(state,tile)) riskBadge(c,tile,count)
+  }
+  for (const key of Object.keys(spread)) {
+    if (state.fire[key]) continue
+    const x = X(Number(key))+23, y = Y(Number(key))-20
+    oval(c,x,y,11,11,ink,gold,2)
+    drawFlame(c,x,y+6,0.32)
   }
 }
 
@@ -123,7 +138,7 @@ function drawRanges(c,s,ui,a) {
     box(c,x-31,y-13,62,26,ink,null,3)
     label(c,a.landing.loss?"−"+a.landing.loss:"Push",x,y,19,gold,"center")
   }
-  if (a.p !== actor.p) tileFrame(c,a.p,ivory)
+  if (a.p !== actor.p) tileFrame(c,a.p,a.lethal ? red : ivory)
   for (const ally of a.allies) tileFrame(c,ally.p,red)
 }
 
@@ -164,7 +179,7 @@ function drawCounter(c, unit, preview, ui) {
   vitality(c,unit,color,preview?.losses.get(unit.p),healing ? preview.skill.power : 0)
   const marks = [unit.pin && "PIN",unit.guard && "DEF",unit.haste && "+2"].filter(Boolean)
   if (marks.length) {
-    const width = Math.min(62, 12 + marks.join(" ").length*7)
+    const width = Math.min(62, 9 + marks.join(" ").length*7)
     box(c,-33,-32,width,18,ink,gold,4)
     label(c,marks.join(" "),-33+width/2,-23,13,gold,"center",700,width-4)
   }
@@ -187,7 +202,7 @@ export function renderBoard(c,s,ui,a) {
   box(c,14,121,916,612,null,"#cfa467",2,2)
   if (a && !a.u.side) {
     drawRanges(c,s,ui,a)
-    if (ui.danger && !ui.inspect) showExposure(c,s)
+    if (ui.danger && !ui.inspect) showExposure(c,s,a.spread)
   }
   for(const key in s.fire) {
     const q=Number(key)
@@ -195,12 +210,18 @@ export function renderBoard(c,s,ui,a) {
     drawFlame(c,X(q)+10,Y(q)+20,1.3)
   }
   if(a) plotThreat(c,s)
-  for(const u of s.units) {
-    if(u.hp) drawCounter(c,u,ui.inspect ? null : a,ui)
+  for (const unit of s.units) {
+    if (!unit.hp) continue
+    drawCounter(c,unit,ui.inspect ? null : a,ui)
+    if (!a || !ui.danger || ui.inspect || unit.side || ui.walk?.id === unit.id) continue
+    const count = threats(s).get(unit.p)?.length
+    if (count) riskBadge(c,unit.p,count)
   }
   if(a) showDanger(c,s)
   if(!a || a.u.side || !a.forecast || ui.inspect) return
-  const {x,y}=previewAnchor(s,a.p)
+  const anchor = previewAnchor(s,a.p,a.landing ? [...a.area,a.landing.p] : a.area)
+  if (!anchor) return
+  const {x,y} = anchor
   box(c,x-144,y-27,288,54,ink,gold,6,2)
   label(c,"Damage "+a.forecast.min+"–"+a.forecast.max+"   •   Hit "+a.forecast.hit+"%",x,y-9,21,ivory,"center")
   label(c,a.friendly?"Friendly fire":a.forecast.mods.join("  ·  ") || "Clear shot",x,y+13,18,gold,"center",600,278)

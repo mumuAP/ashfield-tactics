@@ -52,32 +52,34 @@ export function footprint(s,origin,p,skill) {
   return [p]
 }
 
-export function damagePreview(s,u,t,skill) {
-  const forest=s.land[t.p]==="F"
-  const high=s.land[u.p]==="H"
-  const approach=direction(t.p,u.p)
-  const flank=approach!==0 && approach!==t.face
-  const rear=approach===-t.face
-  const armor=t.type==="Bulwark"?2:0
-  const hit=Math.min(100,90+(high?10:0)-(forest?20:0)+(flank?5:0))
-  const ambush=skill.effect==="stab" && (flank || t.pin)
-  const min=Math.max(1,skill.power*(ambush?2:1)+(rear?3:flank?2:0)-armor)
-  const mods=[]
-  if(high) mods.push("High +10%")
-  if(forest) mods.push("Forest −20%")
-  if(flank) mods.push(rear?"Rear +3 / +5%":"Flank +2 / +5%")
-  if(armor) mods.push("Armor −2")
-  if(ambush) mods.push("Ambush ×2")
-  if(skill.effect==="push") {
-    const q=t.p*2-u.p
-    if(adjacent(t.p).includes(q) && !occupy(s,q)) {
-      if(s.land[q]==="~") mods.push("Water +6")
-      if(s.land[q]==="X" || s.fire[q]) mods.push("Burn +3")
-    }
-  }
-  const knockoutRolls = Math.max(0, Math.min(3, min+3-t.hp))
-  const ko = Math.round(hit * knockoutRolls / 3)
-  return {hit,min,max:min+2,mods,flank,forest,ko}
+export function knockoutChance(hit,rolls,hp) {
+  const lethal = rolls.filter(amount => amount >= hp)
+  return Math.round(hit * lethal.length / rolls.length)
+}
+
+// Only direct damage is rolled here. Terrain applies after a surviving target moves.
+export function damagePreview(state,attacker,target,skill) {
+  const forest = state.land[target.p] === "F"
+  const high = state.land[attacker.p] === "H"
+  const approach = direction(target.p,attacker.p)
+  const flank = approach !== 0 && approach !== target.face
+  const rear = approach === -target.face
+  const armor = target.type === "Bulwark" ? 2 : 0
+  const ambush = skill.effect === "stab" && (flank || target.pin)
+  const power = ambush ? skill.power*2 : skill.power
+  const position = rear ? 3 : flank ? 2 : 0
+  const min = Math.max(1,power+position-armor)
+  const accuracy = 90 + (high ? 10 : 0) + (flank ? 5 : 0)
+  const hit = Math.min(100,accuracy - (forest ? 20 : 0))
+  const rolls = [min,min+1,min+2]
+  const mods = []
+  if (high) mods.push("High +10%")
+  if (forest) mods.push("Forest −20%")
+  if (flank) mods.push(rear ? "Rear +3 / +5%" : "Flank +2 / +5%")
+  if (armor) mods.push("Armor −"+armor)
+  if (ambush) mods.push("Ambush ×2")
+  const ko = knockoutChance(hit,rolls,target.hp)
+  return {hit,min,max:min+2,rolls,mods,flank,forest,ko}
 }
 
 export function interceptingAlly(s,target) {
